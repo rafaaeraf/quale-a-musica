@@ -108,7 +108,7 @@ class SpotifyPlaybackTests(unittest.TestCase):
 
         self.assertEqual(position_ms, 42000)
         api_request.assert_called_once_with("GET", "/tracks/track-id")
-        randrange.assert_called_once_with(100000)
+        randrange.assert_called_once_with(1, 100000)
 
     def test_random_start_position_rejects_unusable_track_duration(self):
         spotify = SpotifyPlayback("client-id")
@@ -117,6 +117,79 @@ class SpotifyPlaybackTests(unittest.TestCase):
             self.assertRaisesRegex(RuntimeError, "curta demais"),
         ):
             spotify.random_start_position_ms("spotify:track:track-id")
+
+    def test_play_at_position_seeks_after_selected_track_is_playing(self):
+        spotify = SpotifyPlayback("client-id")
+        playback_for_other_track = {
+            "is_playing": True,
+            "item": {"uri": "spotify:track:other-track"},
+            "device": {"id": "device-id"},
+        }
+        playback_for_requested_track = {
+            "is_playing": True,
+            "item": {"uri": "spotify:track:track-id"},
+            "device": {"id": "device-id"},
+        }
+        with (
+            patch.object(
+                spotify,
+                "_api_request",
+                side_effect=[
+                    None,
+                    playback_for_other_track,
+                    playback_for_requested_track,
+                    None,
+                ],
+            ) as api_request,
+            patch("quale_a_musica.spotify_playback.time.sleep"),
+        ):
+            spotify.play_at_position(
+                "spotify:track:track-id",
+                "device-id",
+                42000,
+            )
+
+        calls = api_request.call_args_list
+        self.assertEqual(
+            calls[0].args[2],
+            {"uris": ["spotify:track:track-id"], "position_ms": 42000},
+        )
+        self.assertEqual(calls[1].args[:2], ("GET", "/me/player"))
+        self.assertEqual(calls[2].args[:2], ("GET", "/me/player"))
+        self.assertEqual(
+            calls[3].args[:2],
+            (
+                "PUT",
+                "/me/player/seek?position_ms=42000&device_id=device-id",
+            ),
+        )
+        self.assertFalse(calls[3].kwargs["expect_json"])
+
+    def test_play_at_position_pauses_when_seek_fails(self):
+        spotify = SpotifyPlayback("client-id")
+        with (
+            patch.object(spotify, "play") as play,
+            patch.object(spotify, "_wait_for_track"),
+            patch.object(
+                spotify,
+                "seek",
+                side_effect=RuntimeError("Spotify seek indisponível."),
+            ),
+            patch.object(spotify, "pause") as pause,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "Spotify seek indisponível"):
+                spotify.play_at_position(
+                    "spotify:track:track-id",
+                    "device-id",
+                    42000,
+                )
+
+        play.assert_called_once_with(
+            "spotify:track:track-id",
+            "device-id",
+            position_ms=42000,
+        )
+        pause.assert_called_once_with("device-id")
 
     def test_pause_targets_selected_device(self):
         spotify = SpotifyPlayback("client-id")

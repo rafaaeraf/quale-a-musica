@@ -15,6 +15,8 @@ TOKEN_URL = "https://accounts.spotify.com/api/token"
 API_URL = "https://api.spotify.com/v1"
 REDIRECT_URI = "http://127.0.0.1:8000/spotify/callback"
 SCOPES = "user-read-playback-state user-modify-playback-state"
+PLAYBACK_START_TIMEOUT_SECONDS = 5
+PLAYBACK_POLL_INTERVAL_SECONDS = 0.2
 
 
 class SpotifyPlayback:
@@ -124,9 +126,78 @@ class SpotifyPlayback:
 
     def random_start_position_ms(self, track_uri: str) -> int:
         duration_ms = self.track_duration_ms(track_uri)
-        if duration_ms < 2:
+        if duration_ms < 4:
             raise RuntimeError("A música é curta demais para escolher um início aleatório.")
-        return random.randrange(duration_ms // 2)
+        return random.randrange(1, duration_ms // 2)
+
+    def play_at_position(
+        self,
+        track_uri: str,
+        device_id: str,
+        position_ms: int,
+    ) -> None:
+        if (
+            isinstance(position_ms, bool)
+            or not isinstance(position_ms, int)
+            or position_ms <= 0
+        ):
+            raise ValueError("A posição inicial deve ser um inteiro positivo.")
+        self.play(track_uri, device_id, position_ms=position_ms)
+        try:
+            self._wait_for_track(track_uri, device_id)
+            self.seek(position_ms, device_id)
+        except RuntimeError as error:
+            try:
+                self.pause(device_id)
+            except RuntimeError as pause_error:
+                raise RuntimeError(
+                    "Não foi possível aplicar o início aleatório: {} "
+                    "Também não foi possível pausar a faixa: {}".format(
+                        error,
+                        pause_error,
+                    )
+                ) from pause_error
+            raise RuntimeError(
+                "Não foi possível aplicar o início aleatório: {}".format(error)
+            ) from error
+
+    def seek(self, position_ms: int, device_id: str) -> None:
+        if not device_id:
+            raise RuntimeError("Selecione o dispositivo Spotify do computador no painel.")
+        if (
+            isinstance(position_ms, bool)
+            or not isinstance(position_ms, int)
+            or position_ms <= 0
+        ):
+            raise ValueError("A posição de busca deve ser um inteiro positivo.")
+        self._api_request(
+            "PUT",
+            "/me/player/seek?"
+            + urlencode({"position_ms": position_ms, "device_id": device_id}),
+            expect_json=False,
+        )
+
+    def _wait_for_track(self, track_uri: str, device_id: str) -> None:
+        deadline = time.monotonic() + PLAYBACK_START_TIMEOUT_SECONDS
+        while True:
+            playback = self._api_request("GET", "/me/player")
+            if isinstance(playback, dict):
+                item = playback.get("item")
+                device = playback.get("device")
+                if (
+                    playback.get("is_playing")
+                    and isinstance(item, dict)
+                    and item.get("uri") == track_uri
+                    and isinstance(device, dict)
+                    and device.get("id") == device_id
+                ):
+                    return
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise RuntimeError(
+                    "O Spotify não confirmou o início da faixa no dispositivo selecionado."
+                )
+            time.sleep(min(PLAYBACK_POLL_INTERVAL_SECONDS, remaining))
 
     def resume(self, device_id: str) -> None:
         if not device_id:

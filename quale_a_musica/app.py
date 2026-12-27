@@ -670,10 +670,14 @@ async def start_round(player_id: str) -> dict:
                     "Starting round playback with mode=random, position_ms=%d",
                     position_ms,
                 )
-                spotify.play(
+                spotify.play_at_position(
                     submission.track_uri,
                     selected_device_id,
-                    position_ms=position_ms,
+                    position_ms,
+                )
+                logger.info(
+                    "Applied random playback seek at position_ms=%d",
+                    position_ms,
                 )
             else:
                 logger.info("Starting round playback with mode=beginning")

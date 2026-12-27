@@ -722,7 +722,7 @@ class GameApiTests(unittest.TestCase):
                 "random_start_position_ms",
                 return_value=42000,
             ) as random_position,
-            patch.object(app_module.spotify, "play") as play,
+            patch.object(app_module.spotify, "play_at_position") as play_at_position,
             patch.object(app_module.spotify, "resume") as resume,
         ):
             response = self.client.post(
@@ -737,10 +737,10 @@ class GameApiTests(unittest.TestCase):
         random_position.assert_called_once_with(
             "spotify:track:4iV5W9uYEdYUVa79Axb7Rh"
         )
-        play.assert_called_once_with(
+        play_at_position.assert_called_once_with(
             "spotify:track:4iV5W9uYEdYUVa79Axb7Rh",
             "computer-device",
-            position_ms=42000,
+            42000,
         )
         resume.assert_called_once_with("computer-device")
 
@@ -753,7 +753,7 @@ class GameApiTests(unittest.TestCase):
                 "random_start_position_ms",
                 side_effect=RuntimeError("Não foi possível obter a duração."),
             ),
-            patch.object(app_module.spotify, "play") as play,
+            patch.object(app_module.spotify, "play_at_position") as play_at_position,
         ):
             response = self.client.post(
                 "/api/players/{}/round/start".format(leader_id)
@@ -761,7 +761,7 @@ class GameApiTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 502)
         self.assertEqual(app_module.lobby.round_status, "waiting")
-        play.assert_not_called()
+        play_at_position.assert_not_called()
 
     def test_round_leader_can_check_playback_state(self):
         leader_id = self._start_one_song_game()
