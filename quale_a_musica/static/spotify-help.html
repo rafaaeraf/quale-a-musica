@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ajuda para configurar o Spotify — Qualé a Música?</title>
+  <style>
+    body { font: 16px system-ui, sans-serif; max-width: 48rem; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; }
+    h1 { font-size: 1.6rem; }
+    code { overflow-wrap: anywhere; }
+    li { margin: .75rem 0; }
+  </style>
+</head>
+<body>
+  <h1>Configurar o Spotify</h1>
+  <p>Siga estes passos no computador que está hospedando o jogo.</p>
+  <ol>
+    <li>
+      Abra o <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener noreferrer">Spotify Developer Dashboard</a>
+      e entre na conta Spotify que será usada para tocar as músicas.
+    </li>
+    <li>
+      Crie um app no Dashboard. O nome e a descrição são apenas para
+      identificação; por exemplo, use “Qualé a Música?”.
+    </li>
+    <li>
+      Nas configurações do app, adicione este endereço em
+      <strong>Redirect URIs</strong> e salve as alterações:
+      <p><code>http://127.0.0.1:8000/spotify/callback</code></p>
+      O endereço precisa ser exatamente igual, incluindo o protocolo e o
+      caminho. Não use o endereço da rede Wi-Fi do computador.
+    </li>
+    <li>
+      Copie o <strong>Client ID</strong> exibido nas configurações do app.
+      Este jogo usa PKCE, então não é necessário informar nem salvar um
+      Client Secret.
+    </li>
+    <li>
+      Volte ao painel do jogo, cole o Client ID e clique em
+      <strong>Salvar Client ID</strong>.
+    </li>
+    <li>
+      Clique em <strong>Conectar Spotify neste computador</strong>, autorize
+      o acesso na nova aba e depois volte ao painel.
+    </li>
+    <li>
+      Abra o Spotify neste computador. No painel do jogo, atualize a lista de
+      dispositivos, escolha o computador controlável e clique em
+      <strong>Selecionar dispositivo</strong>.
+    </li>
+    <li>
+      Defina as regras da partida e clique em
+      <strong>Confirmar e liberar envio</strong>. O painel verificará a
+      conexão Spotify e o dispositivo antes de liberar o envio de músicas.
+    </li>
+  </ol>
+  <p>
+    <a href="/">Voltar ao painel do jogo</a>
+  </p>
+</body>
+</html>

@@ -1,3 +1,4 @@
+import json
 import unittest
 from urllib.parse import parse_qs, urlparse
 from unittest.mock import MagicMock, patch
@@ -57,6 +58,65 @@ class SpotifyPlaybackTests(unittest.TestCase):
         self.assertIn("device_id=device-id", args[1])
         self.assertEqual(args[2], {"uris": ["spotify:track:track-id"]})
         self.assertFalse(kwargs["expect_json"])
+
+    def test_play_can_start_at_a_given_position(self):
+        spotify = SpotifyPlayback("client-id")
+        spotify.tokens = {"access_token": "access", "expires_at": 9999999999}
+        with patch.object(spotify, "_api_request") as api_request:
+            spotify.play("spotify:track:track-id", "device-id", position_ms=42000)
+
+        args, _ = api_request.call_args
+        self.assertEqual(
+            args[2],
+            {"uris": ["spotify:track:track-id"], "position_ms": 42000},
+        )
+
+    def test_play_sends_position_ms_in_spotify_request_body(self):
+        spotify = SpotifyPlayback("client-id")
+        spotify.tokens = {"access_token": "access", "expires_at": 9999999999}
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.read.return_value = b""
+        response.status = 204
+        with patch(
+            "quale_a_musica.spotify_playback.urlopen",
+            return_value=response,
+        ) as urlopen:
+            spotify.play(
+                "spotify:track:track-id",
+                "device-id",
+                position_ms=42000,
+            )
+
+        request = urlopen.call_args.args[0]
+        self.assertEqual(
+            json.loads(request.data),
+            {"uris": ["spotify:track:track-id"], "position_ms": 42000},
+        )
+
+    def test_random_start_position_uses_a_point_before_half_duration(self):
+        spotify = SpotifyPlayback("client-id")
+        with (
+            patch.object(
+                spotify,
+                "_api_request",
+                return_value={"duration_ms": 200000},
+            ) as api_request,
+            patch("quale_a_musica.spotify_playback.random.randrange", return_value=42000) as randrange,
+        ):
+            position_ms = spotify.random_start_position_ms("spotify:track:track-id")
+
+        self.assertEqual(position_ms, 42000)
+        api_request.assert_called_once_with("GET", "/tracks/track-id")
+        randrange.assert_called_once_with(100000)
+
+    def test_random_start_position_rejects_unusable_track_duration(self):
+        spotify = SpotifyPlayback("client-id")
+        with (
+            patch.object(spotify, "_api_request", return_value={"duration_ms": 1}),
+            self.assertRaisesRegex(RuntimeError, "curta demais"),
+        ):
+            spotify.random_start_position_ms("spotify:track:track-id")
 
     def test_pause_targets_selected_device(self):
         spotify = SpotifyPlayback("client-id")

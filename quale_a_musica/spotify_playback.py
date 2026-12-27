@@ -2,6 +2,7 @@ import base64
 import hashlib
 import json
 import os
+import random
 import secrets
 import time
 from urllib.error import HTTPError, URLError
@@ -36,7 +37,7 @@ class SpotifyPlayback:
 
     def authorization_url(self) -> str:
         if not self.client_id:
-            raise RuntimeError("Informe o Spotify Client ID no painel do notebook.")
+            raise RuntimeError("Informe o Spotify Client ID no painel do computador.")
         verifier = secrets.token_urlsafe(64)
         state = secrets.token_urlsafe(24)
         challenge = base64.urlsafe_b64encode(
@@ -85,19 +86,51 @@ class SpotifyPlayback:
             if device.get("id")
         ]
 
-    def play(self, track_uri: str, device_id: str) -> None:
+    def play(
+        self,
+        track_uri: str,
+        device_id: str,
+        position_ms: int | None = None,
+    ) -> None:
         if not device_id:
-            raise RuntimeError("Selecione o dispositivo Spotify do notebook no painel.")
+            raise RuntimeError("Selecione o dispositivo Spotify do computador no painel.")
+        if position_ms is not None and (
+            isinstance(position_ms, bool)
+            or not isinstance(position_ms, int)
+            or position_ms < 0
+        ):
+            raise ValueError("A posição inicial deve ser um inteiro não negativo.")
+        body: dict[str, str | int | list[str]] = {"uris": [track_uri]}
+        if position_ms is not None:
+            body["position_ms"] = position_ms
         self._api_request(
             "PUT",
             "/me/player/play?" + urlencode({"device_id": device_id}),
-            {"uris": [track_uri]},
+            body,
             expect_json=False,
         )
 
+    def track_duration_ms(self, track_uri: str) -> int:
+        track_id = track_uri.rsplit(":", 1)[-1]
+        result = self._api_request("GET", "/tracks/" + track_id)
+        duration_ms = result.get("duration_ms") if isinstance(result, dict) else None
+        if (
+            isinstance(duration_ms, bool)
+            or not isinstance(duration_ms, int)
+            or duration_ms < 1
+        ):
+            raise RuntimeError("Não foi possível obter a duração da música no Spotify.")
+        return duration_ms
+
+    def random_start_position_ms(self, track_uri: str) -> int:
+        duration_ms = self.track_duration_ms(track_uri)
+        if duration_ms < 2:
+            raise RuntimeError("A música é curta demais para escolher um início aleatório.")
+        return random.randrange(duration_ms // 2)
+
     def resume(self, device_id: str) -> None:
         if not device_id:
-            raise RuntimeError("Selecione o dispositivo Spotify do notebook no painel.")
+            raise RuntimeError("Selecione o dispositivo Spotify do computador no painel.")
         self._api_request(
             "PUT",
             "/me/player/play?" + urlencode({"device_id": device_id}),
@@ -106,7 +139,7 @@ class SpotifyPlayback:
 
     def pause(self, device_id: str) -> None:
         if not device_id:
-            raise RuntimeError("Selecione o dispositivo Spotify do notebook no painel.")
+            raise RuntimeError("Selecione o dispositivo Spotify do computador no painel.")
         self._api_request(
             "PUT",
             "/me/player/pause?" + urlencode({"device_id": device_id}),
@@ -115,7 +148,7 @@ class SpotifyPlayback:
 
     def is_playing(self, device_id: str) -> bool:
         if not device_id:
-            raise RuntimeError("Selecione o dispositivo Spotify do notebook no painel.")
+            raise RuntimeError("Selecione o dispositivo Spotify do computador no painel.")
         playback = self._api_request("GET", "/me/player")
         if not isinstance(playback, dict):
             return False
@@ -184,7 +217,7 @@ class SpotifyPlayback:
     def _access_token(self) -> str:
         access_token = self.tokens.get("access_token")
         if not isinstance(access_token, str):
-            raise RuntimeError("Conecte primeiro a conta Spotify pelo navegador do notebook.")
+            raise RuntimeError("Conecte primeiro a conta Spotify pelo navegador do computador.")
         expires_at = self.tokens.get("expires_at", 0)
         if isinstance(expires_at, (int, float)) and time.time() < expires_at - 30:
             return access_token

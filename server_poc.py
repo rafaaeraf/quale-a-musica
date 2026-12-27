@@ -55,7 +55,7 @@ def spotify_request(method, path, body=None, token=None):
         if error.code == 404:
             raise RuntimeError(
                 "O dispositivo não está disponível para reprodução. Abra o Spotify "
-                "no notebook e atualize a lista de dispositivos."
+                "no computador e atualize a lista de dispositivos."
             )
         raise RuntimeError("Spotify respondeu HTTP {}: {}".format(error.code, details))
     except URLError as error:
@@ -64,7 +64,7 @@ def spotify_request(method, path, body=None, token=None):
 
 def get_access_token():
     if not tokens.get("access_token"):
-        raise RuntimeError("Conecte primeiro a conta Spotify pelo navegador do notebook.")
+        raise RuntimeError("Conecte primeiro a conta Spotify pelo navegador do computador.")
     if time.time() < tokens["expires_at"] - 30:
         return tokens["access_token"]
 
@@ -118,10 +118,10 @@ PAGE = r"""<!doctype html>
   <h1>Spotify Playback POC</h1>
   <p id="status">Verificando conexão...</p>
   <div id="hostAuth" hidden>
-    <p class="hint">No notebook, conecte a conta Spotify antes de usar o celular.</p>
-    <button id="connect">Conectar Spotify neste notebook</button>
+    <p class="hint">No computador, conecte a conta Spotify antes de usar o celular.</p>
+    <button id="connect">Conectar Spotify neste computador</button>
   </div>
-  <label for="code">Código de acesso mostrado no terminal do notebook</label>
+  <label for="code">Código de acesso mostrado no terminal do computador</label>
   <input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6">
   <label for="device">Dispositivo Spotify para tocar</label>
   <select id="device"><option value="">Carregue dispositivos</option></select>
@@ -151,7 +151,7 @@ async function refreshDevices() {
     const data = await api("/api/devices");
     $("status").textContent = data.authorized
       ? "Spotify conectado. Escolha o dispositivo de reprodução."
-      : "Spotify ainda não está conectado pelo notebook.";
+      : "Spotify ainda não está conectado pelo computador.";
     $("device").replaceChildren();
     for (const device of data.devices) {
       const option = document.createElement("option");
@@ -227,10 +227,10 @@ class Handler(BaseHTTPRequestHandler):
 
         if parsed.path == "/auth":
             if self.client_address[0] != "127.0.0.1":
-                self.send_json(403, {"error": "Conecte a conta Spotify pelo navegador do notebook."})
+                self.send_json(403, {"error": "Conecte a conta Spotify pelo navegador do computador."})
                 return
             if not CLIENT_ID:
-                self.send_json(500, {"error": "Configure a variável SPOTIFY_CLIENT_ID no notebook."})
+                self.send_json(500, {"error": "Configure a variável SPOTIFY_CLIENT_ID no computador."})
                 return
             verifier = secrets.token_urlsafe(64)
             state = secrets.token_urlsafe(24)
@@ -255,7 +255,7 @@ class Handler(BaseHTTPRequestHandler):
 
         if parsed.path == "/callback":
             if self.client_address[0] != "127.0.0.1":
-                self.send_json(403, {"error": "Callback OAuth permitido somente no notebook."})
+                self.send_json(403, {"error": "Callback OAuth permitido somente no computador."})
                 return
             query = parse_qs(parsed.query)
             if query.get("error"):
@@ -362,7 +362,7 @@ def main():
         print("Defina SPOTIFY_CLIENT_ID antes de iniciar.")
         print("PowerShell: $env:SPOTIFY_CLIENT_ID = \"seu-client-id\"")
     server = ThreadingHTTPServer((HOST, PORT), Handler)
-    print("POC disponível no notebook: http://127.0.0.1:{}/".format(PORT))
+    print("POC disponível no computador: http://127.0.0.1:{}/".format(PORT))
     for address in local_addresses():
         print("Acesso pelo celular: http://{}:{}/".format(address, PORT))
     print("Código de acesso para o celular: {}".format(ACCESS_CODE))

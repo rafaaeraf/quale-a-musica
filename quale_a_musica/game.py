@@ -9,6 +9,8 @@ DEFAULT_SONGS_PER_PLAYER = 5
 DEFAULT_POINTS_ARTIST = 1
 DEFAULT_POINTS_TITLE = 1
 DEFAULT_POINTS_BOTH = 3
+DEFAULT_PLAYBACK_START = "beginning"
+PLAYBACK_START_OPTIONS = ("beginning", "random")
 MAX_PLAYER_NAME_LENGTH = 32
 
 
@@ -17,6 +19,8 @@ class SongSubmission:
     id: str
     player_id: str
     track_uri: str
+    artist: str = ""
+    title: str = ""
 
 
 @dataclass(slots=True)
@@ -45,8 +49,10 @@ class GameLobby:
     points_artist: int = DEFAULT_POINTS_ARTIST
     points_title: int = DEFAULT_POINTS_TITLE
     points_both: int = DEFAULT_POINTS_BOTH
+    playback_start: str = DEFAULT_PLAYBACK_START
     players: dict[str, Player] = field(default_factory=dict)
     phase: str = "collecting"
+    setup_confirmed: bool = False
     playlist: list[SongSubmission] = field(default_factory=list)
     round_index: int = 0
     round_status: str = "waiting"
@@ -80,10 +86,15 @@ class GameLobby:
     def set_songs_per_player(self, amount: int) -> None:
         if self.phase != "collecting":
             raise ValueError("A quantidade não pode ser alterada depois do início.")
-        if any(player.songs for player in self.players.values()):
-            raise ValueError("A quantidade não pode mudar depois do primeiro envio.")
         if isinstance(amount, bool) or not isinstance(amount, int) or amount < 1:
             raise ValueError("A quantidade de músicas deve ser um inteiro positivo.")
+        if (
+            any(player.songs for player in self.players.values())
+            and amount != self.songs_per_player
+        ):
+            raise ValueError("A quantidade não pode mudar depois do primeiro envio.")
+        if self.songs_per_player != amount:
+            self.setup_confirmed = False
         self.songs_per_player = amount
 
     def set_scoring_points(
@@ -94,21 +105,59 @@ class GameLobby:
     ) -> None:
         if self.phase != "collecting":
             raise ValueError("A pontuação não pode ser alterada depois do início.")
-        if any(player.songs for player in self.players.values()):
-            raise ValueError("A pontuação não pode mudar depois do primeiro envio.")
         values = (points_artist, points_title, points_both)
         if any(
             isinstance(value, bool) or not isinstance(value, int) or value < 0
             for value in values
         ):
             raise ValueError("Os pontos devem ser inteiros não negativos.")
+        if (
+            any(player.songs for player in self.players.values())
+            and values != (self.points_artist, self.points_title, self.points_both)
+        ):
+            raise ValueError("A pontuação não pode mudar depois do primeiro envio.")
+        if values != (self.points_artist, self.points_title, self.points_both):
+            self.setup_confirmed = False
         self.points_artist = points_artist
         self.points_title = points_title
         self.points_both = points_both
 
+    def set_playback_start(self, playback_start: str) -> None:
+        if self.phase != "collecting":
+            raise ValueError("O início da reprodução não pode mudar depois do início.")
+        if playback_start not in PLAYBACK_START_OPTIONS:
+            raise ValueError("Escolha um início de reprodução válido.")
+        if (
+            any(player.songs for player in self.players.values())
+            and playback_start != self.playback_start
+        ):
+            raise ValueError("O início da reprodução não pode mudar depois do primeiro envio.")
+        if playback_start != self.playback_start:
+            self.setup_confirmed = False
+        self.playback_start = playback_start
+
+    def confirm_setup(self) -> None:
+        if self.phase != "collecting":
+            raise ValueError("As configurações só podem ser confirmadas antes da partida.")
+        if self.songs_per_player < 1:
+            raise ValueError("A quantidade de músicas deve ser um inteiro positivo.")
+        if any(
+            isinstance(value, bool) or not isinstance(value, int) or value < 0
+            for value in (self.points_artist, self.points_title, self.points_both)
+        ):
+            raise ValueError("Os pontos devem ser inteiros não negativos.")
+        if self.playback_start not in PLAYBACK_START_OPTIONS:
+            raise ValueError("Escolha um início de reprodução válido.")
+        self.setup_confirmed = True
+
+    def invalidate_setup(self) -> None:
+        self.setup_confirmed = False
+
     def submit_song(self, player_id: str, link: str) -> SongSubmission:
         if self.phase != "collecting":
             raise ValueError("O envio de músicas foi encerrado.")
+        if not self.setup_confirmed:
+            raise ValueError("O computador ainda não confirmou as configurações da partida.")
         player = self.players.get(player_id)
         if player is None:
             raise ValueError("Jogador não encontrado.")
@@ -124,10 +173,26 @@ class GameLobby:
         player.songs.append(submission)
         return submission
 
+    def remove_song(self, player_id: str, song_id: str) -> SongSubmission:
+        if self.phase != "collecting":
+            raise ValueError("As músicas não podem ser removidas depois do início.")
+        player = self.players.get(player_id)
+        if player is None:
+            raise ValueError("Jogador não encontrado.")
+        submission = next(
+            (song for song in player.songs if song.id == song_id),
+            None,
+        )
+        if submission is None:
+            raise ValueError("Música não encontrada.")
+        player.songs.remove(submission)
+        return submission
+
     @property
     def can_start(self) -> bool:
         return (
             self.phase == "collecting"
+            and self.setup_confirmed
             and len(self.players) >= 2
             and all(
                 player.songs_submitted == self.songs_per_player
@@ -138,6 +203,8 @@ class GameLobby:
     def start_game(self) -> SongSubmission:
         if self.phase != "collecting":
             raise ValueError("A partida já foi iniciada.")
+        if not self.setup_confirmed:
+            raise ValueError("Confirme as configurações antes de iniciar a partida.")
         if len(self.players) < 2:
             raise ValueError("São necessários pelo menos dois jogadores.")
         if not self.can_start:
@@ -344,6 +411,8 @@ class GameLobby:
             "points_artist": self.points_artist,
             "points_title": self.points_title,
             "points_both": self.points_both,
+            "playback_start": self.playback_start,
+            "setup_confirmed": self.setup_confirmed,
             "can_start": self.can_start,
             "settings_locked": any(player.songs for player in self.players.values()),
             "current_leader_id": current_leader_id,

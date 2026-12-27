@@ -8,7 +8,7 @@ Wi-Fi and asks Spotify to play it on a selected Spotify Connect device.
 - Python 3.9 or newer; no third-party Python packages are needed.
 - A Spotify Premium account.
 - A Spotify app Client ID from the Spotify Developer Dashboard.
-- Spotify must be open on the notebook and appear as a controllable device.
+- Spotify must be open on the computer and appear as a controllable device.
 
 ## Configure Spotify
 
@@ -41,9 +41,9 @@ python .\server_poc.py
 ```
 
 Allow Python through Windows Firewall on the private Wi-Fi network if prompted.
-Open the notebook URL printed by the server, connect the Spotify account there,
+Open the computer URL printed by the server, connect the Spotify account there,
 then open the printed LAN URL on the phone. Enter the access code printed in
-the notebook terminal, refresh the device list, select the notebook's Spotify
+the computer terminal, refresh the device list, select the computer's Spotify
 device, paste a link such as `https://open.spotify.com/track/...`, and tap play.
 
 The access token is kept in memory and refreshed while the server is running.
@@ -53,7 +53,7 @@ still be used only on a trusted private network.
 
 ## Troubleshooting
 
-- If no device appears, open Spotify on the notebook, sign in, and refresh the
+- If no device appears, open Spotify on the computer, sign in, and refresh the
   device list. Devices marked restricted cannot be controlled through the API.
 - If playback returns an authorization or Premium error, check the Spotify
   account used in the OAuth approval and the account's Premium status.

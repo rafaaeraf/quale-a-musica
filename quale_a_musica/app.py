@@ -4,6 +4,7 @@ import logging
 import os
 import socket
 from pathlib import Path
+from typing import Literal
 
 import qrcode
 import uvicorn
@@ -12,7 +13,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field, StrictInt
 from qrcode.image.svg import SvgPathImage
 
-from .game import GameLobby
+from .game import GameLobby, Player
 from .spotify import InvalidTrackLink
 from .spotify_playback import SpotifyPlayback
 
@@ -21,13 +22,14 @@ STATIC_DIR = Path(__file__).parent / "static"
 SPOTIFY_CLIENT_ID_PATH = Path(__file__).resolve().parent.parent / ".spotify_client_id"
 LOG_FILE_NAME = "quale_a_musica.log"
 PORT = 8000
+logger = logging.getLogger(__name__)
 
 
 def server_log_config(log_path: Path) -> dict:
     file_handler = {
         "class": "logging.FileHandler",
         "filename": str(log_path),
-        "mode": "a",
+        "mode": "w",
         "encoding": "utf-8",
         "formatter": "default",
         "level": "INFO",
@@ -81,6 +83,7 @@ class SettingsRequest(BaseModel):
     points_artist: StrictInt | None = Field(default=None, ge=0)
     points_title: StrictInt | None = Field(default=None, ge=0)
     points_both: StrictInt | None = Field(default=None, ge=0)
+    playback_start: Literal["beginning", "random"] | None = None
 
 
 class SongRequest(BaseModel):
@@ -167,6 +170,17 @@ def public_snapshot() -> dict:
     return snapshot
 
 
+def serialize_player_songs(player: Player) -> list[dict[str, str]]:
+    return [
+        {
+            "id": submission.id,
+            "artist": submission.artist,
+            "title": submission.title,
+        }
+        for submission in player.songs
+    ]
+
+
 def load_page(name: str) -> HTMLResponse:
     page_path = STATIC_DIR / name
     return HTMLResponse(page_path.read_text(encoding="utf-8"))
@@ -203,6 +217,11 @@ async def player_page() -> HTMLResponse:
     return load_page("player.html")
 
 
+@app.get("/spotify/help", response_class=HTMLResponse)
+async def spotify_help_page() -> HTMLResponse:
+    return load_page("spotify-help.html")
+
+
 @app.get("/favicon.ico")
 async def favicon() -> Response:
     return Response(status_code=204)
@@ -231,12 +250,21 @@ def is_loopback_request(request: Request) -> bool:
     return request.client is not None and request.client.host in ("127.0.0.1", "::1")
 
 
+def is_controllable_computer_device(devices: list[dict], device_id: str) -> bool:
+    return any(
+        candidate.get("id") == device_id
+        and str(candidate.get("type", "")).casefold() == "computer"
+        and not candidate.get("is_restricted", False)
+        for candidate in devices
+    )
+
+
 @app.get("/api/spotify/config")
 async def get_spotify_config(request: Request) -> dict[str, str]:
     if not is_loopback_request(request):
         raise HTTPException(
             status_code=403,
-            detail="A configuração Spotify só pode ser consultada no notebook.",
+            detail="A configuração Spotify só pode ser consultada no computador.",
         )
     return {"client_id": spotify.client_id}
 
@@ -250,7 +278,7 @@ async def update_spotify_config(
     if not is_loopback_request(request):
         raise HTTPException(
             status_code=403,
-            detail="A configuração Spotify só pode ser alterada no notebook.",
+            detail="A configuração Spotify só pode ser alterada no computador.",
         )
     client_id = config.client_id.strip()
     try:
@@ -268,6 +296,7 @@ async def update_spotify_config(
     spotify.set_client_id(client_id or os.environ.get("SPOTIFY_CLIENT_ID", ""))
     if spotify.client_id != previous_client_id:
         selected_device_id = ""
+        lobby.invalidate_setup()
     await connections.broadcast()
     return {
         "configured": bool(spotify.client_id),
@@ -281,7 +310,7 @@ async def connect_spotify(request: Request) -> RedirectResponse:
     if not is_loopback_request(request):
         raise HTTPException(
             status_code=403,
-            detail="Conecte a conta Spotify pelo navegador do notebook.",
+            detail="Conecte a conta Spotify pelo navegador do computador.",
         )
     try:
         authorization_url = spotify.authorization_url()
@@ -295,7 +324,7 @@ async def spotify_callback(request: Request) -> HTMLResponse:
     if not is_loopback_request(request):
         raise HTTPException(
             status_code=403,
-            detail="Callback OAuth permitido somente no notebook.",
+            detail="Callback OAuth permitido somente no computador.",
         )
     query = request.query_params
     if query.get("error"):
@@ -306,7 +335,7 @@ async def spotify_callback(request: Request) -> HTMLResponse:
         raise HTTPException(status_code=400, detail=str(error)) from error
     await connections.broadcast()
     return HTMLResponse(
-        "<meta charset='utf-8'><p>Spotify conectado. Volte ao painel do notebook.</p>"
+        "<meta charset='utf-8'><p>Spotify conectado. Volte ao painel do computador.</p>"
     )
 
 
@@ -315,7 +344,7 @@ async def get_spotify_devices(request: Request) -> dict:
     if not is_loopback_request(request):
         raise HTTPException(
             status_code=403,
-            detail="Consulte os dispositivos Spotify pelo painel do notebook.",
+            detail="Consulte os dispositivos Spotify pelo painel do computador.",
         )
     if not spotify.authorized:
         return {
@@ -343,7 +372,7 @@ async def select_spotify_device(
     if not is_loopback_request(request):
         raise HTTPException(
             status_code=403,
-            detail="Selecione o dispositivo Spotify pelo painel do notebook.",
+            detail="Selecione o dispositivo Spotify pelo painel do computador.",
         )
     if not spotify.authorized:
         raise HTTPException(status_code=409, detail="Conecte primeiro a conta Spotify.")
@@ -351,16 +380,13 @@ async def select_spotify_device(
         devices = spotify.devices()
     except RuntimeError as error:
         raise HTTPException(status_code=502, detail=str(error)) from error
-    if not any(
-        candidate.get("id") == device.device_id
-        and str(candidate.get("type", "")).casefold() == "computer"
-        and not candidate.get("is_restricted", False)
-        for candidate in devices
-    ):
+    if not is_controllable_computer_device(devices, device.device_id):
         raise HTTPException(
             status_code=422,
             detail="Selecione um dispositivo de computador Spotify controlável.",
         )
+    if selected_device_id != device.device_id:
+        lobby.invalidate_setup()
     selected_device_id = device.device_id
     await connections.broadcast()
     return {"selected_device_id": selected_device_id}
@@ -389,16 +415,79 @@ async def get_player(player_id: str) -> dict[str, str | int]:
 
 
 @app.post("/api/players/{player_id}/songs", status_code=201)
-async def submit_song(player_id: str, request: SongRequest) -> dict[str, int]:
+async def submit_song(
+    player_id: str,
+    request: SongRequest,
+) -> dict[str, int | list[dict[str, str]]]:
     try:
         submission = lobby.submit_song(player_id, request.link)
     except InvalidTrackLink as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
     except ValueError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
+
+    if not spotify.authorized:
+        lobby.remove_song(player_id, submission.id)
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Conecte o Spotify pelo painel do computador para verificar "
+                "o artista e o nome da música antes de enviar."
+            ),
+        )
+    try:
+        details = spotify.track_details(submission.track_uri)
+    except RuntimeError as error:
+        lobby.remove_song(player_id, submission.id)
+        raise HTTPException(
+            status_code=502,
+            detail="Não foi possível verificar os dados da faixa no Spotify: {}".format(error),
+        ) from error
+    submission.artist = details["artist"]
+    submission.title = details["title"]
     await connections.broadcast()
     player = lobby.players[submission.player_id]
-    return {"songs_submitted": player.songs_submitted}
+    return {
+        "songs_submitted": player.songs_submitted,
+        "songs": serialize_player_songs(player),
+    }
+
+
+@app.get("/api/players/{player_id}/songs")
+async def get_player_songs(
+    player_id: str,
+) -> dict[str, int | list[dict[str, str]]]:
+    player = lobby.players.get(player_id)
+    if player is None:
+        raise HTTPException(status_code=404, detail="Jogador não encontrado.")
+    return {
+        "songs_submitted": player.songs_submitted,
+        "songs": serialize_player_songs(player),
+    }
+
+
+@app.delete("/api/players/{player_id}/songs/{song_id}")
+async def remove_player_song(
+    player_id: str,
+    song_id: str,
+) -> dict[str, int | list[dict[str, str]]]:
+    player = lobby.players.get(player_id)
+    if player is None:
+        raise HTTPException(status_code=404, detail="Jogador não encontrado.")
+    if lobby.phase != "collecting":
+        raise HTTPException(
+            status_code=409,
+            detail="As músicas não podem ser removidas depois do início.",
+        )
+    try:
+        lobby.remove_song(player_id, song_id)
+    except ValueError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    await connections.broadcast()
+    return {
+        "songs_submitted": player.songs_submitted,
+        "songs": serialize_player_songs(player),
+    }
 
 
 @app.put("/api/settings")
@@ -406,7 +495,7 @@ async def update_settings(settings: SettingsRequest, request: Request) -> dict:
     if request.client is None or request.client.host not in ("127.0.0.1", "::1"):
         raise HTTPException(
             status_code=403,
-            detail="As configurações só podem ser alteradas pelo navegador do notebook.",
+            detail="As configurações só podem ser alteradas pelo navegador do computador.",
         )
     try:
         lobby.set_songs_per_player(settings.songs_per_player)
@@ -432,8 +521,44 @@ async def update_settings(settings: SettingsRequest, request: Request) -> dict:
                     else lobby.points_both
                 ),
             )
+        if settings.playback_start is not None:
+            lobby.set_playback_start(settings.playback_start)
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
+    await connections.broadcast()
+    return public_snapshot()
+
+
+@app.post("/api/setup/confirm")
+async def confirm_setup(request: Request) -> dict:
+    if not is_loopback_request(request):
+        raise HTTPException(
+            status_code=403,
+            detail="As configurações só podem ser confirmadas no computador.",
+        )
+    if not spotify.authorized:
+        raise HTTPException(status_code=409, detail="Conecte primeiro a conta Spotify.")
+    if not selected_device_id:
+        raise HTTPException(
+            status_code=409,
+            detail="Selecione o dispositivo Spotify que tocará as músicas.",
+        )
+    try:
+        devices = spotify.devices()
+    except RuntimeError as error:
+        raise HTTPException(status_code=502, detail=str(error)) from error
+    if not is_controllable_computer_device(devices, selected_device_id):
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "O dispositivo Spotify selecionado não está disponível. "
+                "Atualize a lista e selecione um computador controlável."
+            ),
+        )
+    try:
+        lobby.confirm_setup()
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
     await connections.broadcast()
     return public_snapshot()
 
@@ -443,7 +568,7 @@ async def start_game(request: Request) -> dict[str, str]:
     if not is_loopback_request(request):
         raise HTTPException(
             status_code=403,
-            detail="A partida só pode ser iniciada pelo navegador do notebook.",
+            detail="A partida só pode ser iniciada pelo navegador do computador.",
         )
     try:
         first_submission = lobby.start_game()
@@ -461,7 +586,7 @@ async def end_game(request: Request) -> dict:
     if not is_loopback_request(request):
         raise HTTPException(
             status_code=403,
-            detail="A partida só pode ser encerrada pelo painel do notebook.",
+            detail="A partida só pode ser encerrada pelo painel do computador.",
         )
     try:
         lobby.end_game()
@@ -477,16 +602,28 @@ async def start_new_game(request: Request) -> dict:
     if not is_loopback_request(request):
         raise HTTPException(
             status_code=403,
-            detail="Uma nova partida só pode ser iniciada pelo painel do notebook.",
+            detail="Uma nova partida só pode ser iniciada pelo painel do computador.",
         )
-    if lobby.phase != "finished":
-        raise HTTPException(
-            status_code=409,
-            detail="Encerre a partida atual antes de iniciar uma nova.",
-        )
+    playback_warning = None
+    if (
+        lobby.phase == "playing"
+        and lobby.round_status == "playing"
+        and spotify.authorized
+        and selected_device_id
+    ):
+        try:
+            spotify.pause(selected_device_id)
+        except RuntimeError as error:
+            playback_warning = (
+                "A partida foi reiniciada, mas não foi possível pausar o Spotify: "
+                "{}".format(error)
+            )
     lobby = GameLobby()
     await connections.broadcast()
-    return public_snapshot()
+    state = public_snapshot()
+    if playback_warning:
+        state["restart_warning"] = playback_warning
+    return state
 
 
 @app.get("/api/players/{player_id}/current-song")
@@ -516,18 +653,31 @@ async def start_round(player_id: str) -> dict:
     if not spotify.authorized:
         raise HTTPException(
             status_code=409,
-            detail="Conecte primeiro a conta Spotify pelo navegador do notebook.",
+            detail="Conecte primeiro a conta Spotify pelo navegador do computador.",
         )
     if not selected_device_id:
         raise HTTPException(
             status_code=409,
-            detail="Selecione o dispositivo Spotify do notebook no painel.",
+            detail="Selecione o dispositivo Spotify do computador no painel.",
         )
     try:
         if lobby.round_status == "playing":
             spotify.resume(selected_device_id)
         else:
-            spotify.play(submission.track_uri, selected_device_id)
+            if lobby.playback_start == "random":
+                position_ms = spotify.random_start_position_ms(submission.track_uri)
+                logger.info(
+                    "Starting round playback with mode=random, position_ms=%d",
+                    position_ms,
+                )
+                spotify.play(
+                    submission.track_uri,
+                    selected_device_id,
+                    position_ms=position_ms,
+                )
+            else:
+                logger.info("Starting round playback with mode=beginning")
+                spotify.play(submission.track_uri, selected_device_id)
             lobby.start_round(player_id)
     except RuntimeError as error:
         raise HTTPException(status_code=502, detail=str(error)) from error
@@ -552,7 +702,7 @@ async def get_round_playback(player_id: str) -> dict[str, bool]:
     if not selected_device_id:
         raise HTTPException(
             status_code=409,
-            detail="Selecione o dispositivo Spotify do notebook no painel.",
+            detail="Selecione o dispositivo Spotify do computador no painel.",
         )
     try:
         return {"is_playing": spotify.is_playing(selected_device_id)}
@@ -677,7 +827,7 @@ async def websocket_endpoint(
 
 def main() -> None:
     addresses = local_ipv4_addresses()
-    print("Painel do notebook: http://127.0.0.1:{}/".format(PORT))
+    print("Painel do computador: http://127.0.0.1:{}/".format(PORT))
     for address in addresses:
         print("Acesso para os celulares: http://{}:{}/play".format(address, PORT))
     print("Pressione Ctrl+C para encerrar.")

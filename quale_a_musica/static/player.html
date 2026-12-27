@@ -9,20 +9,20 @@
     h1 { font-size: 1.6rem; }
     input, button { box-sizing: border-box; font: inherit; padding: .7rem; width: 100%; }
     button { margin-top: .75rem; cursor: pointer; }
-    #leaderControls { border: 1px solid #bbb; border-radius: .5rem; padding: 1rem; }
     #message { min-height: 1.5rem; color: #a12622; }
     .hint { color: #555; }
+    #playbackStatus { font-weight: 700; }
+    #leaderTrack { margin: .5rem 0; font-size: 1.25rem; font-weight: 600; }
     fieldset { margin-top: 1rem; }
     select { box-sizing: border-box; font: inherit; padding: .7rem; width: 100%; }
     .table-wrap { overflow-x: auto; }
     table { width: 100%; border-collapse: collapse; margin: .75rem 0; }
     th, td { padding: .5rem; border-bottom: 1px solid #ddd; text-align: left; }
     .player-name { white-space: nowrap; }
-    .role-badge { margin-left: .4rem; color: #555; font-size: .85em; }
   </style>
 </head>
 <body>
-  <h1>Qualé a Música?</h1>
+  <h1 id="pageTitle">Qualé a Música?</h1>
   <form id="joinForm">
     <label for="name">Seu nome</label>
     <input id="name" maxlength="32" autocomplete="nickname" required>
@@ -31,12 +31,58 @@
   <section id="joined" hidden>
     <p id="welcome"></p>
     <p id="songProgress" class="hint"></p>
+    <p id="setupStatus" class="hint" role="status" hidden></p>
     <form id="songForm" hidden>
       <label for="songLink">Link de uma faixa do Spotify</label>
       <input id="songLink" type="url" maxlength="512" placeholder="https://open.spotify.com/track/..." required>
       <button type="submit">Enviar música</button>
     </form>
-    <h2>Jogadores</h2>
+    <section id="submittedSongsSection" hidden>
+      <h2>Suas músicas enviadas</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Artista</th>
+              <th scope="col">Nome da música</th>
+              <th scope="col">Ação</th>
+            </tr>
+          </thead>
+          <tbody id="submittedSongs"></tbody>
+        </table>
+      </div>
+    </section>
+    <p id="gameStatus" role="status" hidden></p>
+    <section id="roundPanel" hidden>
+      <div id="leaderInstructions" class="hint" hidden>
+        <p id="leaderStartInstruction">Aperte “Valendo” para iniciar a música.</p>
+        <p>Aperte “Fim da rodada” quando o artista e o nome da música tiverem sido acertados ou quando quiser encerrar a rodada.</p>
+        <p>Depois que todos que pediram para palpitar tiverem respondido, aperte “Retomar música” se ainda houver jogadores pensando.</p>
+      </div>
+      <p id="roundMessage" role="status" hidden></p>
+      <section id="leaderControls" hidden>
+        <p id="leaderTrack">Carregando os dados da faixa...</p>
+        <p id="playbackStatus" role="status"></p>
+        <button id="startRound" type="button">Valendo</button>
+        <button id="finishRound" type="button" hidden>Fim da rodada</button>
+      </section>
+      <section id="playerControls" hidden>
+        <button id="guessButton" type="button">Quero palpitar</button>
+        <button id="withdrawButton" type="button">Desistir</button>
+      </section>
+    </section>
+    <section id="scoringSection" hidden>
+      <h3>Apuração da rodada</h3>
+      <p id="scoringMessage" role="status"></p>
+      <form id="scoringForm" hidden>
+        <label for="artistWinner">Quem acertou o artista?</label>
+        <select id="artistWinner"></select>
+        <label for="titleWinner">Quem acertou o título?</label>
+        <select id="titleWinner"></select>
+        <button id="submitScore" type="submit">Confirmar pontuação</button>
+      </form>
+      <div id="roundResult" hidden></div>
+    </section>
     <div class="table-wrap">
       <table id="playersTable">
         <thead>
@@ -51,43 +97,10 @@
         <tbody id="players"></tbody>
       </table>
     </div>
-    <p id="gameStatus" role="status" hidden></p>
-    <section id="roundPanel" hidden>
-      <h2 id="roundHeading"></h2>
-      <p id="roundMessage" role="status"></p>
-      <section id="leaderControls" hidden>
-        <h3>Sua música</h3>
-        <p id="leaderTrack">Carregando os dados da faixa...</p>
-        <p id="playbackStatus" role="status"></p>
-        <button id="startRound" type="button">Valendo</button>
-        <button id="finishRound" type="button" hidden>Fim da rodada</button>
-      </section>
-      <section id="playerControls" hidden>
-        <button id="guessButton" type="button">Quero palpitar</button>
-        <button id="withdrawButton" type="button">Desistir</button>
-      </section>
-      <section id="scoringSection" hidden>
-        <h3>Apuração da rodada</h3>
-        <p id="scoringMessage" role="status"></p>
-        <form id="scoringForm" hidden>
-          <label for="artistWinner">Quem acertou o cantor?</label>
-          <select id="artistWinner"></select>
-          <label for="titleWinner">Quem acertou o título?</label>
-          <select id="titleWinner"></select>
-          <button id="submitScore" type="submit">Confirmar pontuação</button>
-        </form>
-        <div id="roundResult" hidden></div>
-      </section>
-    </section>
-    <section id="lastRoundSummary" hidden>
-      <h2>Resultado da última rodada</h2>
-      <p id="lastRoundText"></p>
-    </section>
     <section id="finalResults" hidden>
       <h2>Partida concluída</h2>
       <p id="finalWinners" role="status"></p>
     </section>
-    <p class="hint">A sala atualiza automaticamente para todos os jogadores.</p>
   </section>
   <p id="message" role="status"></p>
 <script>
@@ -106,6 +119,8 @@ let playbackStartDeadline = 0;
 let roundActionPending = false;
 let playerActionPending = false;
 let scoreActionPending = false;
+let songActionPending = false;
+let submittedSongs = [];
 
 function populateWinnerSelect(elementId, players, leaderId) {
   const select = $(elementId);
@@ -129,6 +144,30 @@ function populateWinnerSelect(elementId, players, leaderId) {
 
 function playerName(players, playerId) {
   return players.find(player => player.id === playerId)?.name || "Ninguém";
+}
+
+function renderSubmittedSongs(songs, phase) {
+  const section = $("submittedSongsSection");
+  const body = $("submittedSongs");
+  body.replaceChildren();
+  section.hidden = phase !== "collecting" || songs.length === 0;
+  for (const song of songs) {
+    const row = document.createElement("tr");
+    const artist = document.createElement("td");
+    artist.textContent = song.artist;
+    const title = document.createElement("td");
+    title.textContent = song.title;
+    const action = document.createElement("td");
+    const removeButton = document.createElement("button");
+    removeButton.type = "button";
+    removeButton.textContent = "Remover";
+    removeButton.disabled = songActionPending || phase !== "collecting";
+    removeButton.setAttribute("aria-label", `Remover ${song.title}`);
+    removeButton.addEventListener("click", () => removeSubmittedSong(song.id));
+    action.append(removeButton);
+    row.append(artist, title, action);
+    body.append(row);
+  }
 }
 
 async function readApiResponse(response, fallbackMessage) {
@@ -174,10 +213,16 @@ function render(state) {
   const previousRoundStatus = latestState ? latestState.round_status : null;
   const previousSongId = latestState ? latestState.current_song_id : null;
   latestState = state;
+  const pageTitle = state.phase === "playing"
+    ? `Qualé a Música? - Rodada ${state.round_number}/${state.total_rounds}`
+    : "Qualé a Música?";
+  $("pageTitle").textContent = pageTitle;
+  document.title = `${pageTitle} — jogador`;
   const guessOrder = new Map(
     (state.guess_queue || []).map((playerId, index) => [playerId, index])
   );
   const withdrawnPlayerIds = new Set(state.withdrawn_player_ids || []);
+  const winnerIds = new Set(state.winner_ids || []);
   const playersInJoinOrder = new Map(
     state.players.map((player, index) => [player.id, index])
   );
@@ -185,13 +230,26 @@ function render(state) {
     ? 0
     : withdrawnPlayerIds.has(playerId) ? 2 : 1;
   const orderedPlayers = [...state.players].sort((first, second) => {
+    if (state.phase === "finished") {
+      const firstIsWinner = winnerIds.has(first.id);
+      const secondIsWinner = winnerIds.has(second.id);
+      if (firstIsWinner !== secondIsWinner) return firstIsWinner ? -1 : 1;
+      return second.score - first.score
+        || playersInJoinOrder.get(first.id) - playersInJoinOrder.get(second.id);
+    }
+    if (state.phase === "playing") {
+      const firstIsLeader = first.id === state.current_leader_id;
+      const secondIsLeader = second.id === state.current_leader_id;
+      if (firstIsLeader !== secondIsLeader) return firstIsLeader ? -1 : 1;
+    }
     const firstCategory = category(first.id);
     const secondCategory = category(second.id);
     if (firstCategory !== secondCategory) return firstCategory - secondCategory;
     if (firstCategory === 0) {
       return guessOrder.get(first.id) - guessOrder.get(second.id);
     }
-    return playersInJoinOrder.get(first.id) - playersInJoinOrder.get(second.id);
+    return second.score - first.score
+      || playersInJoinOrder.get(first.id) - playersInJoinOrder.get(second.id);
   });
   $("songsHeader").hidden = state.phase !== "collecting";
   $("players").replaceChildren();
@@ -200,19 +258,16 @@ function render(state) {
     const name = document.createElement("td");
     name.className = "player-name";
     name.textContent = player.name;
-    if (state.phase === "playing" && player.id === state.current_leader_id) {
-      const badge = document.createElement("span");
-      badge.className = "role-badge";
-      badge.textContent = "Líder";
-      name.append(" ");
-      name.append(badge);
-    }
     const connection = document.createElement("td");
     connection.textContent = player.connected ? "Conectado" : "Desconectado";
     const guess = document.createElement("td");
     guess.textContent = guessOrder.has(player.id)
       ? String(guessOrder.get(player.id) + 1)
-      : withdrawnPlayerIds.has(player.id) ? "Desistiu" : "";
+      : withdrawnPlayerIds.has(player.id)
+        ? "Desistiu"
+        : state.phase === "playing"
+          ? player.id === state.current_leader_id ? "Líder" : "Pensando"
+          : "";
     const score = document.createElement("td");
     score.textContent = String(player.score);
     const songs = document.createElement("td");
@@ -233,17 +288,6 @@ function render(state) {
     playbackIsPlaying = null;
     playbackStartDeadline = Date.now() + PLAYBACK_START_GRACE_MS;
   }
-  const lastResult = state.last_round_result;
-  $("lastRoundSummary").hidden = !lastResult;
-  if (lastResult) {
-    const pointsText = Object.entries(lastResult.points_by_player)
-      .map(([id, points]) => `${playerName(state.players, id)}: +${points}`)
-      .join("; ");
-    $("lastRoundText").textContent =
-      `Cantor: ${playerName(state.players, lastResult.artist_player_id)}. `
-      + `Título: ${playerName(state.players, lastResult.title_player_id)}. `
-      + `Pontos: ${pointsText || "nenhum"}.`;
-  }
   $("finalResults").hidden = state.phase !== "finished";
   if (state.phase === "finished") {
     const winners = (state.winner_ids || [])
@@ -256,6 +300,7 @@ function render(state) {
   const currentPlayer = state.players.find(player => player.id === playerId);
   if (!currentPlayer) {
     stopPlaybackPolling();
+    $("submittedSongsSection").hidden = true;
     if (playerId) {
       localStorage.removeItem("qualemusica.playerId");
       playerId = null;
@@ -266,43 +311,54 @@ function render(state) {
     }
     return;
   }
+  renderSubmittedSongs(submittedSongs, state.phase);
   $("songProgress").textContent =
     `Músicas enviadas: ${currentPlayer.songs_submitted}/${state.songs_per_player}.`;
   $("welcome").hidden = state.phase !== "collecting";
   $("songProgress").hidden = state.phase !== "collecting";
+  $("setupStatus").hidden = state.phase !== "collecting" || state.setup_confirmed;
+  $("setupStatus").textContent =
+    "Aguardando o computador confirmar as configurações da partida.";
   $("songForm").hidden = state.phase !== "collecting"
     || currentPlayer.songs_submitted >= state.songs_per_player;
+  const canSubmitSong = state.phase === "collecting"
+    && state.setup_confirmed
+    && currentPlayer.songs_submitted < state.songs_per_player
+    && !songActionPending;
+  $("songLink").disabled = !canSubmitSong;
+  $("songForm").querySelector("button").disabled = !canSubmitSong;
   $("gameStatus").hidden = true;
   $("roundPanel").hidden = state.phase !== "playing";
+  $("scoringSection").hidden =
+    state.phase !== "playing" || state.round_status !== "finished";
   if (state.phase === "playing") {
-    const leader = state.players.find(player => player.id === state.current_leader_id);
     const isLeader = currentPlayer.id === state.current_leader_id;
     const guessQueue = state.guess_queue || [];
-    $("roundHeading").textContent =
-      `Rodada ${state.round_number} de ${state.total_rounds}`;
     $("leaderControls").hidden = !isLeader;
     $("playerControls").hidden = isLeader;
+    $("startRound").hidden = state.round_status === "finished";
+    $("leaderInstructions").hidden = !isLeader || state.round_status === "finished";
+    $("leaderStartInstruction").hidden = state.round_status !== "waiting";
     $("guessButton").disabled = playerActionPending
       || state.round_status !== "playing"
       || guessQueue.includes(playerId);
     $("withdrawButton").disabled = playerActionPending
       || state.round_status !== "playing"
       || withdrawnPlayerIds.has(playerId);
-    $("roundMessage").textContent = !isLeader
-      ? `Líder desta rodada: ${leader ? leader.name : "desconhecido"}.`
-      : !state.spotify_authorized
-        ? "O Spotify precisa ser conectado pelo painel do notebook."
-        : !state.spotify_device_selected
-          ? "Selecione o dispositivo Spotify no painel do notebook."
-          : `Você é o líder desta rodada. Estado: ${state.round_status}.`;
+    const setupMessage = !state.spotify_authorized
+      ? "O Spotify precisa ser conectado pelo painel do computador."
+      : !state.spotify_device_selected
+        ? "Selecione o dispositivo Spotify no painel do computador."
+        : "";
+    $("roundMessage").textContent = isLeader ? setupMessage : "";
+    $("roundMessage").hidden = !isLeader || !setupMessage;
     const roundResult = state.round_result;
     const scoringAvailable = state.round_status === "finished";
-    $("scoringSection").hidden = !scoringAvailable;
     $("scoringForm").hidden = !scoringAvailable || !isLeader || Boolean(roundResult);
     $("submitScore").disabled = scoreActionPending;
     if (scoringAvailable && !roundResult) {
       $("scoringMessage").textContent = isLeader
-        ? "Selecione quem acertou cada resposta. Os campos podem ficar como “Ninguém”."
+        ? ""
         : "Aguardando o líder apurar os pontos.";
     }
     $("roundResult").hidden = !roundResult;
@@ -312,7 +368,7 @@ function render(state) {
         .join("; ");
       $("scoringMessage").textContent = "Pontuação confirmada.";
       $("roundResult").textContent =
-        `Cantor: ${playerName(state.players, roundResult.artist_player_id)}. `
+        `Artista: ${playerName(state.players, roundResult.artist_player_id)}. `
         + `Título: ${playerName(state.players, roundResult.title_player_id)}. `
         + `Pontos da rodada: ${pointsText || "nenhum"}.`;
     } else if (isLeader) {
@@ -353,7 +409,7 @@ function render(state) {
         || state.round_status === "finished";
       if (!state.spotify_authorized) {
         loadedSongId = null;
-        $("leaderTrack").textContent = "Conecte primeiro a conta Spotify pelo notebook.";
+        $("leaderTrack").textContent = "Conecte primeiro a conta Spotify pelo computador.";
       } else if (state.current_song_id !== loadedSongId) {
         loadedSongId = state.current_song_id;
         loadLeaderTrack(state.current_song_id);
@@ -521,6 +577,15 @@ async function restoreAndConnect() {
       response,
       "Não foi possível validar sua sessão."
     );
+    const songsResponse = await fetch(
+      `/api/players/${encodeURIComponent(playerId)}/songs`
+    );
+    const songsResult = await readApiResponse(
+      songsResponse,
+      "Não foi possível carregar suas músicas."
+    );
+    submittedSongs = songsResult.songs;
+    renderSubmittedSongs(submittedSongs, "not_loaded");
     $("welcome").textContent = `Você entrou como ${player.name}.`;
     connect();
   } catch (error) {
@@ -542,6 +607,7 @@ $("joinForm").addEventListener("submit", async event => {
     const result = await readApiResponse(response, "Não foi possível entrar.");
     playerId = result.id;
     localStorage.setItem("qualemusica.playerId", playerId);
+    submittedSongs = [];
     $("welcome").textContent = `Você entrou como ${result.name}.`;
     connect();
   } catch (error) {
@@ -551,7 +617,15 @@ $("joinForm").addEventListener("submit", async event => {
 
 $("songForm").addEventListener("submit", async event => {
   event.preventDefault();
+  if (songActionPending || !latestState || !latestState.setup_confirmed) return;
   $("message").textContent = "";
+  songActionPending = true;
+  $("songForm").querySelector("button").disabled = true;
+  $("songLink").disabled = true;
+  renderSubmittedSongs(
+    submittedSongs,
+    latestState ? latestState.phase : "not_loaded"
+  );
   try {
     const response = await fetch(
       `/api/players/${encodeURIComponent(playerId)}/songs`,
@@ -561,13 +635,73 @@ $("songForm").addEventListener("submit", async event => {
         body: JSON.stringify({ link: $("songLink").value })
       }
     );
-    await readApiResponse(response, "Não foi possível enviar.");
+    const result = await readApiResponse(response, "Não foi possível enviar.");
+    submittedSongs = result.songs;
     $("songLink").value = "";
     $("songLink").focus();
   } catch (error) {
     $("message").textContent = error.message;
+  } finally {
+    songActionPending = false;
+    const canSubmitSong = Boolean(
+      latestState
+      && latestState.phase === "collecting"
+      && latestState.setup_confirmed
+      && latestState.players.some(
+        player => player.id === playerId
+          && player.songs_submitted < latestState.songs_per_player
+      )
+    );
+    $("songForm").querySelector("button").disabled = !canSubmitSong;
+    $("songLink").disabled = !canSubmitSong;
+    renderSubmittedSongs(
+      submittedSongs,
+      latestState ? latestState.phase : "not_loaded"
+    );
   }
 });
+
+async function removeSubmittedSong(songId) {
+  if (songActionPending) return;
+  songActionPending = true;
+  $("songForm").querySelector("button").disabled = true;
+  $("songLink").disabled = true;
+  $("message").textContent = "";
+  renderSubmittedSongs(
+    submittedSongs,
+    latestState ? latestState.phase : "not_loaded"
+  );
+  try {
+    const response = await fetch(
+      `/api/players/${encodeURIComponent(playerId)}/songs/${encodeURIComponent(songId)}`,
+      { method: "DELETE" }
+    );
+    const result = await readApiResponse(
+      response,
+      "Não foi possível remover a música."
+    );
+    submittedSongs = result.songs;
+  } catch (error) {
+    $("message").textContent = error.message;
+  } finally {
+    songActionPending = false;
+    const canSubmitSong = Boolean(
+      latestState
+      && latestState.phase === "collecting"
+      && latestState.setup_confirmed
+      && latestState.players.some(
+        player => player.id === playerId
+          && player.songs_submitted < latestState.songs_per_player
+      )
+    );
+    $("songForm").querySelector("button").disabled = !canSubmitSong;
+    $("songLink").disabled = !canSubmitSong;
+    renderSubmittedSongs(
+      submittedSongs,
+      latestState ? latestState.phase : "not_loaded"
+    );
+  }
+}
 
 $("startRound").addEventListener("click", () => roundAction("start"));
 $("finishRound").addEventListener("click", () => roundAction("finish"));

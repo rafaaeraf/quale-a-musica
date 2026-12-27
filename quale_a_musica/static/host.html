@@ -13,32 +13,50 @@
     .settings-row { display: flex; gap: .5rem; }
     #songsPerPlayer { width: 7rem; }
     .points-input { width: 5rem; }
+    .settings-title { display: block; margin: 1.25rem 0 .5rem; font-size: 1rem; font-weight: 600; }
+    .points-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
+    .points-grid label { margin: 0 0 .25rem; font-weight: 400; }
+    .points-field:last-child { grid-column: 1 / -1; }
     #spotifyDevice { min-width: 16rem; }
     #spotifyClientId { width: min(100%, 28rem); }
+    #phoneQr { width: min(100%, 16rem); height: auto; }
+    #phoneUrls { align-self: center; overflow-wrap: anywhere; }
+    #joinSection .settings-row { align-items: center; flex-wrap: wrap; }
     #message { min-height: 1.5rem; color: #a12622; }
+    #spotifyStatus { font-weight: 700; }
     .hint { color: #555; }
     .table-wrap { overflow-x: auto; }
     table { width: 100%; border-collapse: collapse; margin: .75rem 0; }
     th, td { padding: .5rem; border-bottom: 1px solid #ddd; text-align: left; }
     .player-name { white-space: nowrap; }
-    .role-badge { margin-left: .4rem; color: #555; font-size: .85em; }
+    @media (max-width: 32rem) {
+      .points-grid { grid-template-columns: 1fr; }
+      .points-field:last-child { grid-column: auto; }
+    }
   </style>
 </head>
 <body>
   <h1>Qualé a Música?</h1>
-  <p>Configuração da sala. Cada jogador entra pelo próprio celular.</p>
+  <section id="joinSection">
+    <h2>Entrar pelo celular</h2>
+    <div class="settings-row">
+      <img id="phoneQr" alt="QR code para entrar no jogo pelo celular" hidden>
+      <div id="phoneUrls"></div>
+    </div>
+  </section>
   <section>
-    <h2>Spotify no notebook</h2>
+    <h2>Spotify no computador</h2>
     <label for="spotifyClientId">Spotify Client ID</label>
     <div class="settings-row">
       <input id="spotifyClientId" type="text" autocomplete="off" spellcheck="false">
       <button id="saveSpotifyClientId" type="button">Salvar Client ID</button>
     </div>
-    <p class="hint">O Client ID fica salvo somente neste notebook e não é enviado
-      aos celulares.</p>
     <p id="spotifyStatus" role="status">Verificando conexão...</p>
     <p>
-      <a href="/spotify/connect" target="_blank" rel="noopener noreferrer">Conectar Spotify neste notebook</a>
+      <a href="/spotify/connect" target="_blank" rel="noopener noreferrer">Conectar Spotify neste computador</a>
+    </p>
+    <p>
+      <a href="/spotify/help" target="_blank" rel="noopener noreferrer">Ajuda para configurar o Spotify</a>
     </p>
     <label for="spotifyDevice">Dispositivo Spotify para tocar</label>
     <div class="settings-row">
@@ -48,33 +66,42 @@
       <button id="refreshSpotifyDevices" type="button">Atualizar dispositivos</button>
       <button id="saveSpotifyDevice" type="button">Selecionar dispositivo</button>
     </div>
-    <p class="hint">No Spotify Developer Dashboard, adicione o redirect URI
-      <code>http://127.0.0.1:8000/spotify/callback</code>.</p>
   </section>
-  <label for="songsPerPlayer">Músicas por jogador</label>
-  <div class="settings-row">
+  <section id="gameSettings">
+    <h2>Configurações</h2>
+    <label for="songsPerPlayer">Músicas por jogador</label>
     <input id="songsPerPlayer" type="number" min="1" value="5">
-    <button id="saveSettings">Salvar configurações</button>
-  </div>
-  <fieldset>
-    <legend>Pontuação por rodada</legend>
-    <label for="pointsArtist">Acerto do cantor</label>
-    <input id="pointsArtist" class="points-input" type="number" min="0" step="1" value="1">
-    <label for="pointsTitle">Acerto do título</label>
-    <input id="pointsTitle" class="points-input" type="number" min="0" step="1" value="1">
-    <label for="pointsBoth">Mesma pessoa acerta cantor e título</label>
-    <input id="pointsBoth" class="points-input" type="number" min="0" step="1" value="3">
-    <p class="hint">Quando uma pessoa acerta ambos, recebe este total em vez
-      da soma dos pontos individuais.</p>
-  </fieldset>
+    <label class="settings-title" for="playbackStart">Início da reprodução</label>
+    <select id="playbackStart">
+      <option value="beginning">Início da música</option>
+      <option value="random">Aleatório na primeira metade</option>
+    </select>
+    <h3 class="settings-title">Pontuação por rodada</h3>
+    <div class="points-grid">
+      <div class="points-field">
+        <label for="pointsArtist">Acerto do artista</label>
+        <input id="pointsArtist" class="points-input" type="number" min="0" step="1" value="1">
+      </div>
+      <div class="points-field">
+        <label for="pointsTitle">Acerto do título</label>
+        <input id="pointsTitle" class="points-input" type="number" min="0" step="1" value="1">
+      </div>
+      <div class="points-field">
+        <label for="pointsBoth">Mesma pessoa acerta artista e título</label>
+        <input id="pointsBoth" class="points-input" type="number" min="0" step="1" value="3">
+      </div>
+    </div>
+    <p id="setupStatus" role="status" class="hint"></p>
+    <button id="confirmSetup" type="button" disabled>Confirmar e liberar envio</button>
+  </section>
   <p id="message" role="status"></p>
   <p id="settingsHint" class="hint"></p>
+  <button id="newGame" type="button">Reiniciar partida</button>
   <button id="startGame" disabled>Iniciar partida</button>
   <button id="endGame" type="button" hidden>Encerrar partida</button>
   <p id="endGameHint" class="hint" hidden>
     Disponível somente entre rodadas, antes do início da próxima música.
   </p>
-  <button id="newGame" type="button" hidden>Iniciar nova partida</button>
   <p id="gameStatus" role="status" hidden></p>
   <h2>Jogadores (<span id="playerCount">0</span>)</h2>
   <div class="table-wrap">
@@ -91,30 +118,55 @@
       <tbody id="players"></tbody>
     </table>
   </div>
-  <h2>Endereço para entrar pelo celular</h2>
-  <img id="phoneQr" alt="QR code para entrar no jogo pelo celular" hidden>
-  <ul id="phoneUrls"></ul>
-  <p class="hint">A lista e o QR code atualizam automaticamente.</p>
 <script>
 const $ = id => document.getElementById(id);
 let socket;
 let renderedQrUrl;
+let latestState;
+let settingsDirty = false;
+
+function canConfirmSetup(state) {
+  return state.phase === "collecting"
+    && state.spotify_authorized
+    && state.spotify_device_selected;
+}
 
 function render(state) {
-  $("songsPerPlayer").value = state.songs_per_player;
-  $("pointsArtist").value = state.points_artist;
-  $("pointsTitle").value = state.points_title;
-  $("pointsBoth").value = state.points_both;
-  $("saveSettings").disabled = state.settings_locked || state.phase !== "collecting";
+  latestState = state;
+  const settingsEditable =
+    !state.settings_locked && state.phase === "collecting";
+  if (!settingsDirty || !settingsEditable) {
+    settingsDirty = false;
+    $("songsPerPlayer").value = state.songs_per_player;
+    $("pointsArtist").value = state.points_artist;
+    $("pointsTitle").value = state.points_title;
+    $("pointsBoth").value = state.points_both;
+    $("playbackStart").value = state.playback_start;
+  }
+  $("songsPerPlayer").disabled = !settingsEditable;
+  $("pointsArtist").disabled = !settingsEditable;
+  $("pointsTitle").disabled = !settingsEditable;
+  $("pointsBoth").disabled = !settingsEditable;
+  $("playbackStart").disabled = !settingsEditable;
+  $("confirmSetup").hidden = state.phase !== "collecting" || state.setup_confirmed;
+  $("confirmSetup").disabled = !canConfirmSetup(state);
+  $("setupStatus").hidden = state.phase !== "collecting";
+  $("setupStatus").textContent = state.setup_confirmed
+    ? "Configuração confirmada. O envio de músicas está liberado."
+    : !state.spotify_authorized
+      ? "Conecte o Spotify para confirmar as configurações."
+      : !state.spotify_device_selected
+        ? "Selecione o dispositivo Spotify que tocará as músicas."
+        : "Defina as regras e confirme para liberar o envio.";
   $("settingsHint").textContent = state.settings_locked
     ? "As configurações foram bloqueadas após o primeiro envio de música."
     : "";
-  $("startGame").disabled = !state.can_start;
-  $("startGame").hidden = state.phase !== "collecting";
+  $("startGame").disabled = !state.setup_confirmed || !state.can_start;
+  $("startGame").hidden = state.phase !== "collecting" || !state.setup_confirmed;
   $("endGame").hidden =
     state.phase !== "playing" || state.round_status !== "waiting";
   $("endGameHint").hidden = $("endGame").hidden;
-  $("newGame").hidden = state.phase !== "finished";
+  $("newGame").hidden = false;
   $("gameStatus").hidden =
     state.phase !== "playing" && state.phase !== "finished";
   if (state.phase === "playing") {
@@ -139,6 +191,7 @@ function render(state) {
     (state.guess_queue || []).map((playerId, index) => [playerId, index])
   );
   const withdrawnPlayerIds = new Set(state.withdrawn_player_ids || []);
+  const winnerIds = new Set(state.winner_ids || []);
   const playersInJoinOrder = new Map(
     state.players.map((player, index) => [player.id, index])
   );
@@ -146,13 +199,26 @@ function render(state) {
     ? 0
     : withdrawnPlayerIds.has(playerId) ? 2 : 1;
   const orderedPlayers = [...state.players].sort((first, second) => {
+    if (state.phase === "finished") {
+      const firstIsWinner = winnerIds.has(first.id);
+      const secondIsWinner = winnerIds.has(second.id);
+      if (firstIsWinner !== secondIsWinner) return firstIsWinner ? -1 : 1;
+      return second.score - first.score
+        || playersInJoinOrder.get(first.id) - playersInJoinOrder.get(second.id);
+    }
+    if (state.phase === "playing") {
+      const firstIsLeader = first.id === state.current_leader_id;
+      const secondIsLeader = second.id === state.current_leader_id;
+      if (firstIsLeader !== secondIsLeader) return firstIsLeader ? -1 : 1;
+    }
     const firstCategory = category(first.id);
     const secondCategory = category(second.id);
     if (firstCategory !== secondCategory) return firstCategory - secondCategory;
     if (firstCategory === 0) {
       return guessOrder.get(first.id) - guessOrder.get(second.id);
     }
-    return playersInJoinOrder.get(first.id) - playersInJoinOrder.get(second.id);
+    return second.score - first.score
+      || playersInJoinOrder.get(first.id) - playersInJoinOrder.get(second.id);
   });
   $("songsHeader").hidden = state.phase !== "collecting";
   $("players").replaceChildren();
@@ -161,19 +227,16 @@ function render(state) {
     const name = document.createElement("td");
     name.className = "player-name";
     name.textContent = player.name;
-    if (state.phase === "playing" && player.id === state.current_leader_id) {
-      const badge = document.createElement("span");
-      badge.className = "role-badge";
-      badge.textContent = "Líder";
-      name.append(" ");
-      name.append(badge);
-    }
     const connection = document.createElement("td");
     connection.textContent = player.connected ? "Conectado" : "Desconectado";
     const guess = document.createElement("td");
     guess.textContent = guessOrder.has(player.id)
       ? String(guessOrder.get(player.id) + 1)
-      : withdrawnPlayerIds.has(player.id) ? "Desistiu" : "";
+      : withdrawnPlayerIds.has(player.id)
+        ? "Desistiu"
+        : state.phase === "playing" && player.id === state.current_leader_id
+          ? "Líder"
+          : "";
     const score = document.createElement("td");
     score.textContent = String(player.score);
     const songs = document.createElement("td");
@@ -190,10 +253,29 @@ function render(state) {
     phoneQr.src = "/api/qr.svg";
   }
   for (const url of state.phone_urls) {
-    const item = document.createElement("li");
+    const item = document.createElement("a");
+    item.href = url;
     item.textContent = url;
+    item.target = "_blank";
+    item.rel = "noopener noreferrer";
     $("phoneUrls").append(item);
+    $("phoneUrls").append(document.createElement("br"));
   }
+}
+
+for (const settingId of [
+  "songsPerPlayer",
+  "pointsArtist",
+  "pointsTitle",
+  "pointsBoth",
+  "playbackStart",
+]) {
+  $(settingId).addEventListener("input", () => {
+    settingsDirty = true;
+  });
+  $(settingId).addEventListener("change", () => {
+    settingsDirty = true;
+  });
 }
 
 async function loadState() {
@@ -226,11 +308,11 @@ async function refreshSpotifyDevices() {
     }
     if (!$("spotifyDevice").options.length) {
       $("spotifyDevice").add(new Option(
-        "Nenhum computador controlável; abra o Spotify no notebook",
+        "Nenhum computador controlável; abra o Spotify no computador",
         ""
       ));
       if (!result.authorized) {
-        $("spotifyStatus").textContent = "Spotify ainda não foi conectado neste notebook.";
+        $("spotifyStatus").textContent = "Spotify ainda não foi conectado neste computador.";
       } else if (result.devices.length) {
         const devices = result.devices.map(device =>
           `${device.name} (${device.type || "tipo desconhecido"}${device.is_restricted ? ", restrito" : ""})`
@@ -239,14 +321,14 @@ async function refreshSpotifyDevices() {
           `Spotify conectado, mas não encontrei um computador controlável. Dispositivos: ${devices}`;
       } else {
         $("spotifyStatus").textContent =
-          "Spotify conectado, mas não encontrei dispositivos. Abra o Spotify no notebook e atualize.";
+          "Spotify conectado, mas não encontrei dispositivos. Abra o Spotify no computador e atualize.";
       }
     } else {
       $("spotifyDevice").disabled = false;
       $("saveSpotifyDevice").disabled = false;
       $("spotifyStatus").textContent = result.authorized
         ? "Spotify conectado."
-        : "Spotify ainda não foi conectado neste notebook.";
+        : "Spotify ainda não foi conectado neste computador.";
     }
   } catch (error) {
     $("spotifyStatus").textContent = error.message;
@@ -309,24 +391,34 @@ $("saveSpotifyDevice").addEventListener("click", async () => {
   }
 });
 
-$("saveSettings").addEventListener("click", async () => {
+$("confirmSetup").addEventListener("click", async () => {
   $("message").textContent = "";
+  $("confirmSetup").disabled = true;
   try {
-    const response = await fetch("/api/settings", {
+    const settingsResponse = await fetch("/api/settings", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         songs_per_player: Number($("songsPerPlayer").value),
         points_artist: Number($("pointsArtist").value),
         points_title: Number($("pointsTitle").value),
-        points_both: Number($("pointsBoth").value)
+        points_both: Number($("pointsBoth").value),
+        playback_start: $("playbackStart").value
       })
     });
+    const settings = await settingsResponse.json();
+    if (!settingsResponse.ok) {
+      throw new Error(settings.detail || "Não foi possível salvar as configurações.");
+    }
+    settingsDirty = false;
+    const response = await fetch("/api/setup/confirm", { method: "POST" });
     const result = await response.json();
-    if (!response.ok) throw new Error(result.detail || "Não foi possível salvar.");
+    if (!response.ok) throw new Error(result.detail || "Não foi possível confirmar.");
     render(result);
   } catch (error) {
     $("message").textContent = error.message;
+  } finally {
+    $("confirmSetup").disabled = !latestState || !canConfirmSetup(latestState);
   }
 });
 
@@ -359,14 +451,16 @@ $("endGame").addEventListener("click", async () => {
 
 $("newGame").addEventListener("click", async () => {
   if (!window.confirm(
-    "Iniciar uma sala nova? Jogadores, músicas e placar atuais serão apagados."
+    "Reiniciar a partida? Jogadores, músicas e placar atuais serão apagados."
   )) return;
   $("message").textContent = "";
   try {
     const response = await fetch("/api/new-game", { method: "POST" });
     const result = await response.json();
     if (!response.ok) throw new Error(result.detail || "Não foi possível criar uma nova partida.");
+    settingsDirty = false;
     render(result);
+    $("message").textContent = result.restart_warning || "Partida reiniciada.";
   } catch (error) {
     $("message").textContent = error.message;
   }
