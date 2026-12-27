@@ -22,13 +22,21 @@ class SpotifyPlayback:
         self.pending_auth: dict[str, str] = {}
         self.tokens: dict[str, str | float] = {}
 
+    def set_client_id(self, client_id: str) -> None:
+        normalized_client_id = client_id.strip()
+        if normalized_client_id == self.client_id:
+            return
+        self.client_id = normalized_client_id
+        self.pending_auth.clear()
+        self.tokens.clear()
+
     @property
     def authorized(self) -> bool:
         return bool(self.tokens.get("access_token"))
 
     def authorization_url(self) -> str:
         if not self.client_id:
-            raise RuntimeError("Configure a variável SPOTIFY_CLIENT_ID no notebook.")
+            raise RuntimeError("Informe o Spotify Client ID no painel do notebook.")
         verifier = secrets.token_urlsafe(64)
         state = secrets.token_urlsafe(24)
         challenge = base64.urlsafe_b64encode(
@@ -86,12 +94,33 @@ class SpotifyPlayback:
             {"uris": [track_uri]},
         )
 
+    def resume(self, device_id: str) -> None:
+        if not device_id:
+            raise RuntimeError("Selecione o dispositivo Spotify do notebook no painel.")
+        self._api_request(
+            "PUT",
+            "/me/player/play?" + urlencode({"device_id": device_id}),
+        )
+
     def pause(self, device_id: str) -> None:
         if not device_id:
             raise RuntimeError("Selecione o dispositivo Spotify do notebook no painel.")
         self._api_request(
             "PUT",
             "/me/player/pause?" + urlencode({"device_id": device_id}),
+        )
+
+    def is_playing(self, device_id: str) -> bool:
+        if not device_id:
+            raise RuntimeError("Selecione o dispositivo Spotify do notebook no painel.")
+        playback = self._api_request("GET", "/me/player")
+        if not isinstance(playback, dict):
+            return False
+        device = playback.get("device")
+        return (
+            bool(playback.get("is_playing"))
+            and isinstance(device, dict)
+            and device.get("id") == device_id
         )
 
     def track_details(self, track_uri: str) -> dict[str, str]:

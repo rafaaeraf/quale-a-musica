@@ -1,5 +1,7 @@
 from io import BytesIO
 import ipaddress
+import logging
+import os
 import socket
 from pathlib import Path
 
@@ -16,11 +18,21 @@ from .spotify_playback import SpotifyPlayback
 
 
 STATIC_DIR = Path(__file__).parent / "static"
+SPOTIFY_CLIENT_ID_PATH = Path(__file__).resolve().parent.parent / ".spotify_client_id"
 PORT = 8000
+
+
+def load_saved_spotify_client_id() -> str:
+    try:
+        saved_client_id = SPOTIFY_CLIENT_ID_PATH.read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        saved_client_id = ""
+    return saved_client_id or os.environ.get("SPOTIFY_CLIENT_ID", "").strip()
+
 
 app = FastAPI(title="Qual é a música?")
 lobby = GameLobby()
-spotify = SpotifyPlayback()
+spotify = SpotifyPlayback(load_saved_spotify_client_id())
 selected_device_id = ""
 
 
@@ -38,6 +50,23 @@ class SongRequest(BaseModel):
 
 class SpotifyDeviceRequest(BaseModel):
     device_id: str = Field(min_length=1, max_length=256)
+
+
+class SpotifyClientIdRequest(BaseModel):
+    client_id: str = Field(max_length=256)
+
+
+class OAuthCallbackAccessLogFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        arguments = record.args
+        if isinstance(arguments, tuple) and len(arguments) >= 3:
+            request_path = arguments[2]
+            if (
+                isinstance(request_path, str)
+                and request_path.partition("?")[0] == "/spotify/callback"
+            ):
+                record.args = arguments[:2] + ("/spotify/callback",) + arguments[3:]
+        return True
 
 
 class ConnectionManager:
@@ -153,6 +182,51 @@ async def player_qr_code() -> Response:
 
 def is_loopback_request(request: Request) -> bool:
     return request.client is not None and request.client.host in ("127.0.0.1", "::1")
+
+
+@app.get("/api/spotify/config")
+async def get_spotify_config(request: Request) -> dict[str, str]:
+    if not is_loopback_request(request):
+        raise HTTPException(
+            status_code=403,
+            detail="A configuração Spotify só pode ser consultada no notebook.",
+        )
+    return {"client_id": spotify.client_id}
+
+
+@app.put("/api/spotify/config")
+async def update_spotify_config(
+    config: SpotifyClientIdRequest,
+    request: Request,
+) -> dict[str, bool]:
+    global selected_device_id
+    if not is_loopback_request(request):
+        raise HTTPException(
+            status_code=403,
+            detail="A configuração Spotify só pode ser alterada no notebook.",
+        )
+    client_id = config.client_id.strip()
+    try:
+        if client_id:
+            SPOTIFY_CLIENT_ID_PATH.write_text(client_id + "\n", encoding="utf-8")
+        else:
+            SPOTIFY_CLIENT_ID_PATH.unlink(missing_ok=True)
+    except OSError as error:
+        raise HTTPException(
+            status_code=500,
+            detail="Não foi possível salvar o Client ID localmente.",
+        ) from error
+
+    previous_client_id = spotify.client_id
+    spotify.set_client_id(client_id or os.environ.get("SPOTIFY_CLIENT_ID", ""))
+    if spotify.client_id != previous_client_id:
+        selected_device_id = ""
+    await connections.broadcast()
+    return {
+        "configured": bool(spotify.client_id),
+        "persisted": bool(client_id),
+        "authorized": spotify.authorized,
+    }
 
 
 @app.get("/spotify/connect")
@@ -348,14 +422,40 @@ async def start_round(player_id: str) -> dict:
             detail="Selecione o dispositivo Spotify do notebook no painel.",
         )
     try:
-        spotify.play(submission.track_uri, selected_device_id)
-        lobby.start_round(player_id)
+        if lobby.round_status == "playing":
+            spotify.resume(selected_device_id)
+        else:
+            spotify.play(submission.track_uri, selected_device_id)
+            lobby.start_round(player_id)
     except RuntimeError as error:
         raise HTTPException(status_code=502, detail=str(error)) from error
     except ValueError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
     await connections.broadcast()
     return public_snapshot()
+
+
+@app.get("/api/players/{player_id}/round/playback")
+async def get_round_playback(player_id: str) -> dict[str, bool]:
+    submission = lobby.current_submission
+    if submission is None or submission.player_id != player_id:
+        raise HTTPException(
+            status_code=403,
+            detail="Somente o líder desta rodada pode consultar a reprodução.",
+        )
+    if lobby.round_status != "playing":
+        return {"is_playing": False}
+    if not spotify.authorized:
+        raise HTTPException(status_code=409, detail="Conecte primeiro a conta Spotify.")
+    if not selected_device_id:
+        raise HTTPException(
+            status_code=409,
+            detail="Selecione o dispositivo Spotify do notebook no painel.",
+        )
+    try:
+        return {"is_playing": spotify.is_playing(selected_device_id)}
+    except RuntimeError as error:
+        raise HTTPException(status_code=502, detail=str(error)) from error
 
 
 @app.post("/api/players/{player_id}/round/finish")
@@ -369,13 +469,66 @@ async def finish_round(player_id: str) -> dict:
     if lobby.round_status == "finished":
         raise HTTPException(status_code=409, detail="Esta rodada já foi encerrada.")
     try:
-        if lobby.round_status == "playing":
+        if lobby.round_status == "playing" and spotify.is_playing(selected_device_id):
             spotify.pause(selected_device_id)
         lobby.finish_round(player_id)
     except ValueError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
     except RuntimeError as error:
         raise HTTPException(status_code=502, detail=str(error)) from error
+    await connections.broadcast()
+    return public_snapshot()
+
+
+def validate_guessing_player(player_id: str) -> None:
+    submission = lobby.current_submission
+    if submission is None:
+        raise HTTPException(status_code=409, detail="Não há uma rodada ativa.")
+    if lobby.round_status != "playing":
+        raise HTTPException(
+            status_code=409,
+            detail="A rodada não está aceitando ações; estado atual: {}.".format(
+                lobby.round_status
+            ),
+        )
+    if player_id not in lobby.players:
+        raise HTTPException(status_code=404, detail="Jogador não encontrado.")
+    if submission.player_id == player_id:
+        raise HTTPException(
+            status_code=403,
+            detail="O líder não participa dos palpites desta rodada.",
+        )
+
+
+@app.post("/api/players/{player_id}/round/guess")
+async def register_round_guess(player_id: str) -> dict:
+    validate_guessing_player(player_id)
+    try:
+        lobby.register_guess(player_id)
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+
+    await connections.broadcast()
+    try:
+        if spotify.is_playing(selected_device_id):
+            spotify.pause(selected_device_id)
+    except RuntimeError as error:
+        raise HTTPException(
+            status_code=502,
+            detail="Palpite registrado, mas não foi possível pausar a música: {}".format(
+                error
+            ),
+        ) from error
+    return public_snapshot()
+
+
+@app.post("/api/players/{player_id}/round/withdraw")
+async def withdraw_from_round(player_id: str) -> dict:
+    validate_guessing_player(player_id)
+    try:
+        lobby.withdraw_from_round(player_id)
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
     await connections.broadcast()
     return public_snapshot()
 
@@ -406,7 +559,9 @@ def main() -> None:
     if not local_ipv4_addresses():
         print("Nao detectei o IP da rede. Consulte ipconfig para encontra-lo.")
     print("Pressione Ctrl+C para encerrar.")
-    uvicorn.run(app, host="0.0.0.0", port=PORT)
+    config = uvicorn.Config(app, host="0.0.0.0", port=PORT)
+    logging.getLogger("uvicorn.access").addFilter(OAuthCallbackAccessLogFilter())
+    uvicorn.Server(config).run()
 
 
 if __name__ == "__main__":

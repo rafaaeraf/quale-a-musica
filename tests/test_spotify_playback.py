@@ -67,6 +67,44 @@ class SpotifyPlaybackTests(unittest.TestCase):
         self.assertEqual(args[0], "PUT")
         self.assertIn("/me/player/pause?device_id=device-id", args[1])
 
+    def test_resume_targets_selected_device_without_track_uri(self):
+        spotify = SpotifyPlayback("client-id")
+        spotify.tokens = {"access_token": "access", "expires_at": 9999999999}
+        with patch.object(spotify, "_api_request") as api_request:
+            spotify.resume("device-id")
+
+        args, _ = api_request.call_args
+        self.assertEqual(args[0], "PUT")
+        self.assertIn("/me/player/play?device_id=device-id", args[1])
+        self.assertEqual(len(args), 2)
+
+    def test_is_playing_only_reports_selected_active_device(self):
+        spotify = SpotifyPlayback("client-id")
+        spotify.tokens = {"access_token": "access", "expires_at": 9999999999}
+        with patch.object(
+            spotify,
+            "_api_request",
+            return_value={
+                "is_playing": True,
+                "device": {"id": "device-id"},
+            },
+        ) as api_request:
+            self.assertTrue(spotify.is_playing("device-id"))
+            self.assertFalse(spotify.is_playing("another-device"))
+
+        api_request.assert_any_call("GET", "/me/player")
+
+    def test_changing_client_id_clears_authorization_and_pending_auth(self):
+        spotify = SpotifyPlayback("old-client")
+        spotify.tokens = {"access_token": "old-token"}
+        spotify.pending_auth = {"state": "old-state", "verifier": "old-verifier"}
+
+        spotify.set_client_id(" new-client ")
+
+        self.assertEqual(spotify.client_id, "new-client")
+        self.assertFalse(spotify.tokens)
+        self.assertFalse(spotify.pending_auth)
+
 
 if __name__ == "__main__":
     unittest.main()

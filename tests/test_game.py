@@ -172,6 +172,54 @@ class GameLobbyTests(unittest.TestCase):
 
         self.assertEqual(lobby.snapshot(set())["round_status"], "finished")
 
+    def test_guess_queue_and_withdrawal_states_are_ordered_and_reversible(self):
+        lobby = GameLobby(songs_per_player=1)
+        players = [lobby.add_player(name) for name in ("Rafa", "Bia", "Kai")]
+        for player in players:
+            lobby.submit_song(player.id, "spotify:track:" + TRACK_ID)
+        with patch("quale_a_musica.game.random.shuffle", side_effect=lambda items: None):
+            leader = lobby.start_game().player_id
+        guessers = [player for player in players if player.id != leader]
+        lobby.start_round(leader)
+
+        lobby.register_guess(guessers[0].id)
+        lobby.register_guess(guessers[1].id)
+        lobby.register_guess(guessers[0].id)
+        self.assertEqual(lobby.snapshot(set())["guess_queue"], [
+            guessers[0].id,
+            guessers[1].id,
+        ])
+
+        lobby.withdraw_from_round(guessers[0].id)
+        snapshot = lobby.snapshot(set())
+        self.assertEqual(snapshot["guess_queue"], [guessers[1].id])
+        self.assertEqual(snapshot["withdrawn_player_ids"], [guessers[0].id])
+
+        lobby.register_guess(guessers[0].id)
+        snapshot = lobby.snapshot(set())
+        self.assertEqual(snapshot["guess_queue"], [guessers[1].id, guessers[0].id])
+        self.assertEqual(snapshot["withdrawn_player_ids"], [])
+        self.assertEqual(snapshot["awaiting_guess_ids"], [])
+
+    def test_guess_actions_require_active_round_and_exclude_leader(self):
+        lobby = GameLobby(songs_per_player=1)
+        first_player = lobby.add_player("Rafa")
+        second_player = lobby.add_player("Bia")
+        lobby.submit_song(first_player.id, "spotify:track:" + TRACK_ID)
+        lobby.submit_song(second_player.id, "spotify:track:" + TRACK_ID)
+        with patch("quale_a_musica.game.random.shuffle", side_effect=lambda items: None):
+            leader = lobby.start_game().player_id
+        non_leader = second_player.id if leader == first_player.id else first_player.id
+
+        with self.assertRaises(ValueError):
+            lobby.register_guess(non_leader)
+        lobby.start_round(leader)
+        with self.assertRaises(ValueError):
+            lobby.register_guess(leader)
+        lobby.finish_round(leader)
+        with self.assertRaises(ValueError):
+            lobby.withdraw_from_round(non_leader)
+
 
 if __name__ == "__main__":
     unittest.main()

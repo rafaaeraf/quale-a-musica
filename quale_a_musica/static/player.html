@@ -36,8 +36,21 @@
       <section id="leaderControls" hidden>
         <h3>Sua música</h3>
         <p id="leaderTrack">Carregando os dados da faixa...</p>
+        <p id="playbackStatus" role="status"></p>
         <button id="startRound" type="button">Valendo</button>
         <button id="finishRound" type="button" hidden>Fim da rodada</button>
+      </section>
+      <section id="playerControls" hidden>
+        <button id="guessButton" type="button">Quero palpitar</button>
+        <button id="withdrawButton" type="button">Desistir</button>
+      </section>
+      <section id="roundProgress">
+        <h3>Ordem dos palpites</h3>
+        <ol id="guessQueue"></ol>
+        <h3>Desistiram</h3>
+        <ul id="withdrawnPlayers"></ul>
+        <h3>Aguardando</h3>
+        <ul id="awaitingPlayers"></ul>
       </section>
     </section>
     <p class="hint">A sala atualiza automaticamente para todos os jogadores.</p>
@@ -51,8 +64,55 @@ let playerId = localStorage.getItem("qualemusica.playerId");
 let socket;
 let reconnectTimer;
 let loadedSongId;
+let latestState;
+let playbackTimer;
+let playbackSongId;
+let playbackRequestPending = false;
+let playbackIsPlaying = null;
+let roundActionPending = false;
+let playerActionPending = false;
+
+function renderPlayerNames(elementId, playerIds, emptyMessage) {
+  const list = $(elementId);
+  list.replaceChildren();
+  const names = playerIds
+    .map(id => latestState.players.find(player => player.id === id))
+    .filter(player => player)
+    .map(player => player.name);
+  if (!names.length) {
+    const item = document.createElement("li");
+    item.textContent = emptyMessage;
+    list.append(item);
+    return;
+  }
+  for (const name of names) {
+    const item = document.createElement("li");
+    item.textContent = name;
+    list.append(item);
+  }
+}
+
+function stopPlaybackPolling() {
+  clearInterval(playbackTimer);
+  playbackTimer = null;
+  playbackSongId = null;
+  playbackIsPlaying = null;
+  $("playbackStatus").textContent = "";
+}
+
+function startPlaybackPolling(songId) {
+  if (playbackSongId !== songId) {
+    stopPlaybackPolling();
+    playbackSongId = songId;
+  }
+  if (playbackTimer) return;
+  refreshPlaybackStatus(songId);
+  playbackTimer = setInterval(() => refreshPlaybackStatus(songId), 2500);
+}
 
 function render(state) {
+  const previousGuessQueue = latestState ? latestState.guess_queue || [] : [];
+  latestState = state;
   $("players").replaceChildren();
   for (const player of state.players) {
     const item = document.createElement("li");
@@ -60,7 +120,10 @@ function render(state) {
     $("players").append(item);
   }
   const currentPlayer = state.players.find(player => player.id === playerId);
-  if (!currentPlayer) return;
+  if (!currentPlayer) {
+    stopPlaybackPolling();
+    return;
+  }
   $("songProgress").textContent =
     `Músicas enviadas: ${currentPlayer.songs_submitted}/${state.songs_per_player}.`;
   $("songForm").hidden = state.phase !== "collecting"
@@ -70,9 +133,20 @@ function render(state) {
   if (state.phase === "playing") {
     const leader = state.players.find(player => player.id === state.current_leader_id);
     const isLeader = currentPlayer.id === state.current_leader_id;
+    const guessQueue = state.guess_queue || [];
+    const withdrawnPlayerIds = state.withdrawn_player_ids || [];
+    const awaitingGuessIds = state.awaiting_guess_ids || [];
     $("roundHeading").textContent =
       `Rodada ${state.round_number} de ${state.total_rounds}`;
     $("leaderControls").hidden = !isLeader;
+    $("playerControls").hidden = isLeader || state.round_status !== "playing";
+    renderPlayerNames("guessQueue", guessQueue, "Ninguém ainda.");
+    renderPlayerNames("withdrawnPlayers", withdrawnPlayerIds, "Ninguém desistiu.");
+    renderPlayerNames("awaitingPlayers", awaitingGuessIds, "Ninguém aguardando.");
+    $("guessButton").disabled = playerActionPending
+      || guessQueue.includes(playerId);
+    $("withdrawButton").disabled = playerActionPending
+      || withdrawnPlayerIds.includes(playerId);
     $("roundMessage").textContent = !isLeader
       ? `Líder desta rodada: ${leader ? leader.name : "desconhecido"}.`
       : !state.spotify_authorized
@@ -80,13 +154,34 @@ function render(state) {
         : !state.spotify_device_selected
           ? "Selecione o dispositivo Spotify no painel do notebook."
           : `Você é o líder desta rodada. Estado: ${state.round_status}.`;
+    const shouldPollPlayback = isLeader
+      && state.round_status === "playing"
+      && state.spotify_authorized
+      && state.spotify_device_selected;
+    if (shouldPollPlayback) {
+      startPlaybackPolling(state.current_song_id);
+      if (guessQueue.some(id => !previousGuessQueue.includes(id))) {
+        refreshPlaybackStatus(state.current_song_id);
+      }
+    } else {
+      stopPlaybackPolling();
+    }
     if (isLeader) {
-      $("startRound").textContent =
-        state.round_status === "playing" ? "Recomeçar música" : "Valendo";
-      $("startRound").disabled = state.round_status === "finished"
+      if (state.round_status !== "playing") {
+        $("startRound").textContent = "Valendo";
+      } else {
+        $("startRound").textContent = playbackIsPlaying === true
+          ? "Música tocando"
+          : "Retomar música";
+      }
+      $("startRound").disabled = roundActionPending
+        || state.round_status === "finished"
         || !state.spotify_authorized
-        || !state.spotify_device_selected;
+        || !state.spotify_device_selected
+        || (state.round_status === "playing" && playbackIsPlaying !== false);
       $("finishRound").hidden = state.round_status === "finished";
+      $("finishRound").disabled = roundActionPending
+        || state.round_status === "finished";
       if (!state.spotify_authorized) {
         loadedSongId = null;
         $("leaderTrack").textContent = "Conecte primeiro a conta Spotify pelo notebook.";
@@ -95,6 +190,44 @@ function render(state) {
         loadLeaderTrack(state.current_song_id);
       }
     }
+  } else {
+    stopPlaybackPolling();
+  }
+}
+
+async function refreshPlaybackStatus(songId) {
+  if (playbackRequestPending) return;
+  playbackRequestPending = true;
+  try {
+    const response = await fetch(
+      `/api/players/${encodeURIComponent(playerId)}/round/playback`
+    );
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.detail || "Não foi possível consultar a reprodução.");
+    if (
+      !latestState
+      || latestState.current_song_id !== songId
+      || latestState.round_status !== "playing"
+      || latestState.current_leader_id !== playerId
+    ) return;
+    playbackIsPlaying = result.is_playing;
+    $("playbackStatus").textContent = playbackIsPlaying
+      ? "A música está tocando."
+      : "A música está pausada. Use “Retomar música” para continuar.";
+    render(latestState);
+  } catch (error) {
+    if (
+      latestState
+      && latestState.current_song_id === songId
+      && latestState.round_status === "playing"
+      && latestState.current_leader_id === playerId
+    ) {
+      playbackIsPlaying = null;
+      $("playbackStatus").textContent = error.message;
+      render(latestState);
+    }
+  } finally {
+    playbackRequestPending = false;
   }
 }
 
@@ -114,11 +247,10 @@ async function loadLeaderTrack(songId) {
 }
 
 async function roundAction(action) {
+  if (roundActionPending) return;
   $("message").textContent = "";
-  const startButton = $("startRound");
-  const finishButton = $("finishRound");
-  startButton.disabled = true;
-  finishButton.disabled = true;
+  roundActionPending = true;
+  if (latestState) render(latestState);
   try {
     const response = await fetch(
       `/api/players/${encodeURIComponent(playerId)}/round/${action}`,
@@ -126,10 +258,33 @@ async function roundAction(action) {
     );
     const result = await response.json();
     if (!response.ok) throw new Error(result.detail || "Não foi possível controlar a rodada.");
+    render(result);
   } catch (error) {
     $("message").textContent = error.message;
-    startButton.disabled = false;
-    finishButton.disabled = false;
+  } finally {
+    roundActionPending = false;
+    if (latestState) render(latestState);
+  }
+}
+
+async function playerRoundAction(action) {
+  if (playerActionPending) return;
+  $("message").textContent = "";
+  playerActionPending = true;
+  if (latestState) render(latestState);
+  try {
+    const response = await fetch(
+      `/api/players/${encodeURIComponent(playerId)}/round/${action}`,
+      { method: "POST" }
+    );
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.detail || "Não foi possível atualizar sua ação.");
+    render(result);
+  } catch (error) {
+    $("message").textContent = error.message;
+  } finally {
+    playerActionPending = false;
+    if (latestState) render(latestState);
   }
 }
 
@@ -221,6 +376,8 @@ $("songForm").addEventListener("submit", async event => {
 
 $("startRound").addEventListener("click", () => roundAction("start"));
 $("finishRound").addEventListener("click", () => roundAction("finish"));
+$("guessButton").addEventListener("click", () => playerRoundAction("guess"));
+$("withdrawButton").addEventListener("click", () => playerRoundAction("withdraw"));
 
 if (playerId) restoreAndConnect();
 </script>

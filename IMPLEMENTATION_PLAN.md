@@ -111,13 +111,21 @@ continua pendente.
 
 - Apresentar uma tela de líder diferente da tela dos demais jogadores.
 - Mostrar cantor e faixa somente na tela do líder para consulta.
-- Permitir ao líder iniciar/reiniciar a reprodução e encerrar a primeira
-  rodada; o encerramento pausa a reprodução no Spotify.
+- Permitir ao líder iniciar a faixa, retomar do ponto pausado sem reiniciar e
+  encerrar a primeira rodada; o encerramento pausa somente se a faixa ainda
+  estiver tocando.
+- Consultar o estado de reprodução do Spotify para desabilitar “Retomar música”
+  enquanto a faixa estiver tocando; manter “Fim da rodada” disponível durante
+  a rodada.
 - Fazer do líder a única pessoa que registra quem pontuou ao fim da rodada.
   Ele não participa dos palpites nem recebe pontos nessa rodada.
 - Enviar a URI da faixa ao dispositivo Spotify Connect do notebook usando a
   integração validada no POC. OAuth usa Authorization Code com PKCE; o
   dispositivo controlável de computador é selecionado no painel do notebook.
+- Configurar o Spotify Client ID no painel local e persistir em
+  `.spotify_client_id`, ignorado pelo Git; aceitar variável de ambiente como
+  alternativa. Alterar o Client ID invalida a autorização e o dispositivo
+  selecionado anteriormente.
 - Configurar no app Spotify o Redirect URI
   `http://127.0.0.1:8000/spotify/callback`; manter também o URI do POC.
 - Tratar faixa indisponível, dispositivo desconectado, autorização expirada e
@@ -127,16 +135,20 @@ continua pendente.
 
 **Pronto quando:** comandos feitos no celular do líder controlarem o Spotify
 do notebook, e toda falha puder ser tratada pelo líder sem travar a partida.
-A autorização, seleção do dispositivo e controles de reprodução/pausa para a
-primeira rodada estão implementados. Apuração, palpites e progressão para a
-próxima faixa continuam pendentes.
+A autorização, seleção do dispositivo, controles de iniciar/retomar/encerrar e
+consulta do estado de reprodução para a primeira rodada estão implementados.
+Apuração e progressão para a próxima faixa continuam pendentes.
 
-### 6. Implementar palpites, desistências e fila
+### 6. Implementar palpites, desistências e fila — concluída
 
 - Exibir os botões de adivinhar e desistir aos jogadores elegíveis.
 - Registrar a ordem dos palpites no servidor pela chegada dos comandos.
 - Mostrar a todos, inclusive ao líder, a fila de quem apertou “adivinhar”, os
   desistentes e quem ainda não fez nada.
+- Pausar a música no primeiro palpite recebido enquanto ela está tocando;
+  liberar “Retomar música” para o líder quando a pausa for detectada.
+- Registrar e transmitir o palpite antes do comando Spotify; manter o palpite
+  mesmo se a pausa falhar e mostrar o erro ao jogador.
 - Ao desistir, marcar o jogador como desistente desta rodada. Se depois apertar
   “adivinhar”, removê-lo da lista de desistentes e incluí-lo na fila de
   palpites.
@@ -146,7 +158,10 @@ próxima faixa continuam pendentes.
 
 **Pronto quando:** dois ou mais celulares produzirem a mesma ordem oficial em
 todas as telas e as três situações (aguardando, tentando adivinhar e
-desistente) forem atualizadas em tempo real.
+desistente) forem atualizadas em tempo real. A fila ordenada, desistência
+reversível e atualização em tempo real estão implementadas; a líder também
+acompanha os três estados. A apuração dos acertos e a pontuação são o próximo
+passo.
 
 ### 7. Apurar respostas e calcular pontos
 

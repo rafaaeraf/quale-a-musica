@@ -35,20 +35,23 @@ pelo POC:
 
 Mantenha também o Redirect URI do POC (`http://127.0.0.1:8765/callback`).
 O servidor principal usa Authorization Code com PKCE e não precisa de Client
-Secret. No PowerShell, configure o Client ID antes de iniciar:
+Secret. Ao abrir o painel no notebook, informe o Client ID na seção “Spotify”
+e salve. Ele será gravado em `.spotify_client_id` na pasta do projeto, arquivo
+ignorado pelo Git e não enviado aos celulares. Como alternativa para execução
+sem interface, o servidor ainda aceita `SPOTIFY_CLIENT_ID` como variável de
+ambiente; um valor salvo no arquivo tem precedência.
 
 ```powershell
 Set-Location C:\quale_a_musica
-$env:SPOTIFY_CLIENT_ID = "seu-client-id"
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -e ".[test]"
 .\.venv\Scripts\python.exe -m quale_a_musica.app
 ```
 
-Abra `http://127.0.0.1:8000/` no notebook, conecte o Spotify e selecione o
-dispositivo de computador. Depois use o QR code para os celulares na mesma
-rede Wi-Fi. Permita o acesso do Python na rede privada pelo Windows Firewall,
-se solicitado.
+Abra `http://127.0.0.1:8000/` no notebook, salve o Client ID, conecte o Spotify
+e selecione o dispositivo de computador. Depois use o QR code para os celulares
+na mesma rede Wi-Fi. Permita o acesso do Python na rede privada pelo Windows
+Firewall, se solicitado.
 
 Rode os testes com:
 

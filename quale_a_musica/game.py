@@ -34,6 +34,8 @@ class GameLobby:
     phase: str = "collecting"
     playlist: list[SongSubmission] = field(default_factory=list)
     round_status: str = "waiting"
+    guess_queue: list[str] = field(default_factory=list)
+    withdrawn_player_ids: list[str] = field(default_factory=list)
 
     def add_player(self, name: str) -> Player:
         if self.phase != "collecting":
@@ -126,6 +128,9 @@ class GameLobby:
             raise ValueError("Somente o líder desta rodada pode iniciar a música.")
         if self.round_status == "finished":
             raise ValueError("Esta rodada já foi encerrada.")
+        if self.round_status == "waiting":
+            self.guess_queue.clear()
+            self.withdrawn_player_ids.clear()
         self.round_status = "playing"
         return submission
 
@@ -139,6 +144,31 @@ class GameLobby:
             raise ValueError("Esta rodada já foi encerrada.")
         self.round_status = "finished"
 
+    def register_guess(self, player_id: str) -> None:
+        self._validate_guess_action(player_id)
+        if player_id in self.withdrawn_player_ids:
+            self.withdrawn_player_ids.remove(player_id)
+        if player_id not in self.guess_queue:
+            self.guess_queue.append(player_id)
+
+    def withdraw_from_round(self, player_id: str) -> None:
+        self._validate_guess_action(player_id)
+        if player_id in self.guess_queue:
+            self.guess_queue.remove(player_id)
+        if player_id not in self.withdrawn_player_ids:
+            self.withdrawn_player_ids.append(player_id)
+
+    def _validate_guess_action(self, player_id: str) -> None:
+        submission = self.current_submission
+        if submission is None:
+            raise ValueError("Não há uma rodada ativa.")
+        if self.round_status != "playing":
+            raise ValueError("A rodada não está aceitando ações.")
+        if player_id not in self.players:
+            raise ValueError("Jogador não encontrado.")
+        if submission.player_id == player_id:
+            raise ValueError("O líder não participa dos palpites desta rodada.")
+
     def snapshot(self, connected_player_ids: set[str]) -> dict:
         current_submission = self.current_submission
         current_leader_id = (
@@ -146,6 +176,8 @@ class GameLobby:
             if current_submission is not None
             else None
         )
+        guessed_player_ids = set(self.guess_queue)
+        withdrawn_player_ids = set(self.withdrawn_player_ids)
         return {
             "phase": self.phase,
             "round_status": self.round_status,
@@ -156,6 +188,15 @@ class GameLobby:
             "can_start": self.can_start,
             "settings_locked": any(player.songs for player in self.players.values()),
             "current_leader_id": current_leader_id,
+            "guess_queue": list(self.guess_queue),
+            "withdrawn_player_ids": list(self.withdrawn_player_ids),
+            "awaiting_guess_ids": [
+                player_id
+                for player_id in self.players
+                if player_id != current_leader_id
+                and player_id not in guessed_player_ids
+                and player_id not in withdrawn_player_ids
+            ],
             "players": [
                 {
                     "id": player.id,

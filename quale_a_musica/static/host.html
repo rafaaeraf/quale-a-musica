@@ -10,9 +10,10 @@
     label { display: block; margin-top: 1.25rem; font-weight: 600; }
     input, button { box-sizing: border-box; font: inherit; padding: .65rem; }
     button { cursor: pointer; }
-    #settings { display: flex; gap: .5rem; }
+    .settings-row { display: flex; gap: .5rem; }
     #songsPerPlayer { width: 7rem; }
     #spotifyDevice { min-width: 16rem; }
+    #spotifyClientId { width: min(100%, 28rem); }
     #players { padding-left: 1.25rem; }
     #message { min-height: 1.5rem; color: #a12622; }
     .hint { color: #555; }
@@ -23,12 +24,19 @@
   <p>Configuração da sala. Cada jogador entra pelo próprio celular.</p>
   <section>
     <h2>Spotify no notebook</h2>
+    <label for="spotifyClientId">Spotify Client ID</label>
+    <div class="settings-row">
+      <input id="spotifyClientId" type="text" autocomplete="off" spellcheck="false">
+      <button id="saveSpotifyClientId" type="button">Salvar Client ID</button>
+    </div>
+    <p class="hint">O Client ID fica salvo somente neste notebook e não é enviado
+      aos celulares.</p>
     <p id="spotifyStatus" role="status">Verificando conexão...</p>
     <p>
       <a href="/spotify/connect">Conectar Spotify neste notebook</a>
     </p>
     <label for="spotifyDevice">Dispositivo Spotify para tocar</label>
-    <div id="settings">
+    <div class="settings-row">
       <select id="spotifyDevice">
         <option value="">Conecte o Spotify e atualize a lista</option>
       </select>
@@ -39,7 +47,7 @@
       <code>http://127.0.0.1:8000/spotify/callback</code>.</p>
   </section>
   <label for="songsPerPlayer">Músicas por jogador</label>
-  <div id="settings">
+  <div class="settings-row">
     <input id="songsPerPlayer" type="number" min="1" value="5">
     <button id="saveSettings">Salvar quantidade</button>
   </div>
@@ -102,13 +110,19 @@ async function loadState() {
 
 async function refreshSpotifyDevices() {
   $("spotifyStatus").textContent = "Consultando o Spotify...";
+  $("spotifyDevice").disabled = true;
+  $("saveSpotifyDevice").disabled = true;
   try {
     const response = await fetch("/api/spotify/devices");
     const result = await response.json();
     if (!response.ok) throw new Error(result.detail || "Não foi possível consultar os dispositivos.");
     $("spotifyDevice").replaceChildren();
-    for (const device of result.devices) {
-      if (device.type !== "computer" || device.is_restricted || !device.id) continue;
+    const computerDevices = result.devices.filter(device =>
+      String(device.type || "").toLowerCase() === "computer"
+      && !device.is_restricted
+      && device.id
+    );
+    for (const device of computerDevices) {
       const option = new Option(
         `${device.name}${device.is_active ? " — ativo" : ""}`,
         device.id
@@ -117,14 +131,39 @@ async function refreshSpotifyDevices() {
       $("spotifyDevice").add(option);
     }
     if (!$("spotifyDevice").options.length) {
-      $("spotifyDevice").add(new Option("Nenhum computador controlável encontrado", ""));
+      $("spotifyDevice").add(new Option(
+        "Nenhum computador controlável; abra o Spotify no notebook",
+        ""
+      ));
+      if (!result.authorized) {
+        $("spotifyStatus").textContent = "Spotify ainda não foi conectado neste notebook.";
+      } else if (result.devices.length) {
+        const devices = result.devices.map(device =>
+          `${device.name} (${device.type || "tipo desconhecido"}${device.is_restricted ? ", restrito" : ""})`
+        ).join(", ");
+        $("spotifyStatus").textContent =
+          `Spotify conectado, mas não encontrei um computador controlável. Dispositivos: ${devices}`;
+      } else {
+        $("spotifyStatus").textContent =
+          "Spotify conectado, mas não encontrei dispositivos. Abra o Spotify no notebook e atualize.";
+      }
+    } else {
+      $("spotifyDevice").disabled = false;
+      $("saveSpotifyDevice").disabled = false;
+      $("spotifyStatus").textContent = result.authorized
+        ? "Spotify conectado."
+        : "Spotify ainda não foi conectado neste notebook.";
     }
-    $("spotifyStatus").textContent = result.authorized
-      ? "Spotify conectado."
-      : "Spotify ainda não foi conectado neste notebook.";
   } catch (error) {
     $("spotifyStatus").textContent = error.message;
   }
+}
+
+async function loadSpotifyConfig() {
+  const response = await fetch("/api/spotify/config");
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.detail || "Não foi possível carregar a configuração Spotify.");
+  $("spotifyClientId").value = result.client_id;
 }
 
 function connect() {
@@ -133,6 +172,31 @@ function connect() {
   socket.onmessage = event => render(JSON.parse(event.data));
   socket.onclose = () => setTimeout(connect, 1000);
 }
+
+$("saveSpotifyClientId").addEventListener("click", async () => {
+  $("spotifyStatus").textContent = "";
+  const saveButton = $("saveSpotifyClientId");
+  saveButton.disabled = true;
+  try {
+    const response = await fetch("/api/spotify/config", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ client_id: $("spotifyClientId").value })
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.detail || "Não foi possível salvar o Client ID.");
+    await refreshSpotifyDevices();
+    $("spotifyStatus").textContent = result.persisted
+      ? "Client ID salvo localmente. Conecte a conta Spotify se necessário."
+      : result.configured
+        ? "Client ID removido do arquivo; usando a variável de ambiente."
+        : "Client ID removido do arquivo local.";
+  } catch (error) {
+    $("spotifyStatus").textContent = error.message;
+  } finally {
+    saveButton.disabled = false;
+  }
+});
 
 $("refreshSpotifyDevices").addEventListener("click", refreshSpotifyDevices);
 $("saveSpotifyDevice").addEventListener("click", async () => {
@@ -180,6 +244,7 @@ $("startGame").addEventListener("click", async () => {
 });
 
 loadState().catch(error => { $("message").textContent = error.message; });
+loadSpotifyConfig().catch(error => { $("spotifyStatus").textContent = error.message; });
 refreshSpotifyDevices();
 connect();
 </script>

@@ -1,11 +1,15 @@
+import logging
+import os
+import tempfile
 import unittest
 import xml.etree.ElementTree as ET
-from unittest.mock import patch
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
 
 import quale_a_musica.app as app_module
-from quale_a_musica.app import ConnectionManager
+from quale_a_musica.app import ConnectionManager, OAuthCallbackAccessLogFilter
 from quale_a_musica.game import GameLobby
 from quale_a_musica.spotify_playback import SpotifyPlayback
 
@@ -22,10 +26,59 @@ class GameApiTests(unittest.TestCase):
         )
 
     def test_serves_notebook_and_player_pages(self):
-        self.assertEqual(self.client.get("/").status_code, 200)
-        self.assertEqual(self.client.get("/play").status_code, 200)
+        host_page = self.client.get("/")
+        self.assertEqual(host_page.status_code, 200)
+        self.assertIn("spotifyClientId", host_page.text)
+        self.assertIn('String(device.type || "").toLowerCase()', host_page.text)
+        self.assertIn('$("saveSpotifyDevice").disabled = true;', host_page.text)
+        self.assertIn("Dispositivos: ${devices}", host_page.text)
+        player_page = self.client.get("/play")
+        self.assertEqual(player_page.status_code, 200)
+        self.assertIn("Retomar música", player_page.text)
+        self.assertIn('$("finishRound").disabled = roundActionPending', player_page.text)
+        self.assertIn('id="guessQueue"', player_page.text)
+        self.assertIn('id="withdrawButton"', player_page.text)
         self.assertEqual(self.client.get("/health").json(), {"status": "ok"})
         self.assertEqual(self.client.get("/favicon.ico").status_code, 204)
+
+    def test_oauth_callback_access_log_redacts_query_parameters(self):
+        record = logging.LogRecord(
+            name="uvicorn.access",
+            level=logging.INFO,
+            pathname="",
+            lineno=0,
+            msg='%s - "%s %s HTTP/%s" %d',
+            args=("127.0.0.1", "GET", "/spotify/callback?code=private&state=secret", "1.1", 200),
+            exc_info=None,
+        )
+
+        OAuthCallbackAccessLogFilter().filter(record)
+
+        self.assertEqual(record.args[2], "/spotify/callback")
+        self.assertNotIn("private", str(record.args))
+        self.assertNotIn("secret", str(record.args))
+
+    def test_main_installs_oauth_callback_access_log_filter(self):
+        access_logger = logging.getLogger("uvicorn.access")
+        original_filters = access_logger.filters[:]
+        try:
+            with (
+                patch.object(app_module, "local_ipv4_addresses", return_value=[]),
+                patch.object(app_module.uvicorn, "Config") as config,
+                patch.object(app_module.uvicorn, "Server") as server,
+                patch("builtins.print"),
+            ):
+                app_module.main()
+
+            server.assert_called_once_with(config.return_value)
+            self.assertTrue(
+                any(
+                    isinstance(item, OAuthCallbackAccessLogFilter)
+                    for item in access_logger.filters
+                )
+            )
+        finally:
+            access_logger.filters[:] = original_filters
 
     def test_player_join_and_duplicate_name_rejection(self):
         first = self.client.post("/api/players", json={"name": "Rafa"})
@@ -181,21 +234,167 @@ class GameApiTests(unittest.TestCase):
         self.assertEqual(leader_response.json()["title"], "Song title")
         self.assertEqual(other_response.status_code, 403)
 
-    def test_round_leader_can_start_music_and_restart(self):
+    def test_round_leader_starts_track_then_resumes_without_restarting(self):
         leader_id = self._start_one_song_game()
         app_module.selected_device_id = "computer-device"
-        with patch.object(app_module.spotify, "play") as play:
+        with (
+            patch.object(app_module.spotify, "play") as play,
+            patch.object(app_module.spotify, "resume") as resume,
+        ):
             response = self.client.post(
                 "/api/players/{}/round/start".format(leader_id)
             )
-            restarted = self.client.post(
+            resumed = self.client.post(
                 "/api/players/{}/round/start".format(leader_id)
             )
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(restarted.status_code, 200)
+        self.assertEqual(resumed.status_code, 200)
         self.assertEqual(response.json()["round_status"], "playing")
-        self.assertEqual(play.call_count, 2)
+        play.assert_called_once_with(
+            "spotify:track:4iV5W9uYEdYUVa79Axb7Rh",
+            "computer-device",
+        )
+        resume.assert_called_once_with("computer-device")
+
+    def test_round_leader_can_check_playback_state(self):
+        leader_id = self._start_one_song_game()
+        app_module.selected_device_id = "computer-device"
+        with patch.object(app_module.spotify, "play"):
+            self.client.post("/api/players/{}/round/start".format(leader_id))
+        with patch.object(app_module.spotify, "is_playing", return_value=True) as is_playing:
+            response = self.client.get(
+                "/api/players/{}/round/playback".format(leader_id)
+            )
+        other_player_id = next(
+            player_id for player_id in self.player_ids if player_id != leader_id
+        )
+        forbidden = self.client.get(
+            "/api/players/{}/round/playback".format(other_player_id)
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["is_playing"])
+        is_playing.assert_called_once_with("computer-device")
+        self.assertEqual(forbidden.status_code, 403)
+
+    def test_guess_and_withdraw_actions_update_shared_round_state(self):
+        leader_id = self._start_one_song_game()
+        app_module.selected_device_id = "computer-device"
+        other_player_id = next(
+            player_id for player_id in self.player_ids if player_id != leader_id
+        )
+        with patch.object(app_module.spotify, "play"):
+            self.client.post("/api/players/{}/round/start".format(leader_id))
+
+        with patch.object(app_module.spotify, "is_playing", return_value=False):
+            guessed = self.client.post(
+                "/api/players/{}/round/guess".format(other_player_id)
+            )
+            withdrawn = self.client.post(
+                "/api/players/{}/round/withdraw".format(other_player_id)
+            )
+            guessed_again = self.client.post(
+                "/api/players/{}/round/guess".format(other_player_id)
+            )
+        leader_guess = self.client.post(
+            "/api/players/{}/round/guess".format(leader_id)
+        )
+
+        self.assertEqual(guessed.status_code, 200)
+        self.assertEqual(guessed.json()["guess_queue"], [other_player_id])
+        self.assertEqual(withdrawn.status_code, 200)
+        self.assertEqual(withdrawn.json()["guess_queue"], [])
+        self.assertEqual(withdrawn.json()["withdrawn_player_ids"], [other_player_id])
+        self.assertEqual(guessed_again.status_code, 200)
+        self.assertEqual(guessed_again.json()["guess_queue"], [other_player_id])
+        self.assertEqual(guessed_again.json()["withdrawn_player_ids"], [])
+        self.assertEqual(leader_guess.status_code, 403)
+
+    def test_guess_before_music_starts_is_rejected_without_spotify_commands(self):
+        leader_id = self._start_one_song_game()
+        app_module.selected_device_id = "computer-device"
+        other_player_id = next(
+            player_id for player_id in self.player_ids if player_id != leader_id
+        )
+        with (
+            patch.object(app_module.spotify, "is_playing") as is_playing,
+            patch.object(app_module.spotify, "pause") as pause,
+        ):
+            response = self.client.post(
+                "/api/players/{}/round/guess".format(other_player_id)
+            )
+
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("estado atual: waiting", response.json()["detail"])
+        is_playing.assert_not_called()
+        pause.assert_not_called()
+
+    def test_guess_pauses_music_when_it_is_playing(self):
+        leader_id = self._start_one_song_game()
+        app_module.selected_device_id = "computer-device"
+        other_player_id = next(
+            player_id for player_id in self.player_ids if player_id != leader_id
+        )
+        with patch.object(app_module.spotify, "play"):
+            self.client.post("/api/players/{}/round/start".format(leader_id))
+        with (
+            patch.object(app_module.spotify, "is_playing", return_value=True) as is_playing,
+            patch.object(app_module.spotify, "pause") as pause,
+        ):
+            response = self.client.post(
+                "/api/players/{}/round/guess".format(other_player_id)
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["guess_queue"], [other_player_id])
+        is_playing.assert_called_once_with("computer-device")
+        pause.assert_called_once_with("computer-device")
+
+    def test_guess_remains_registered_when_music_cannot_be_paused(self):
+        leader_id = self._start_one_song_game()
+        app_module.selected_device_id = "computer-device"
+        other_player_id = next(
+            player_id for player_id in self.player_ids if player_id != leader_id
+        )
+        with patch.object(app_module.spotify, "play"):
+            self.client.post("/api/players/{}/round/start".format(leader_id))
+        with patch.object(
+            app_module.connections,
+            "broadcast",
+            new_callable=AsyncMock,
+        ) as broadcast:
+            def playback_status(device_id):
+                self.assertEqual(broadcast.await_count, 1)
+                self.assertEqual(
+                    app_module.lobby.snapshot(set())["guess_queue"],
+                    [other_player_id],
+                )
+                return True
+
+            with (
+                patch.object(
+                    app_module.spotify,
+                    "is_playing",
+                    side_effect=playback_status,
+                ),
+                patch.object(
+                    app_module.spotify,
+                    "pause",
+                    side_effect=RuntimeError("Spotify indisponível."),
+                ),
+            ):
+                response = self.client.post(
+                    "/api/players/{}/round/guess".format(other_player_id)
+                )
+
+        self.assertEqual(response.status_code, 502)
+        self.assertIn("Palpite registrado", response.json()["detail"])
+        broadcast.assert_awaited_once()
+        self.assertEqual(
+            app_module.lobby.snapshot(set())["guess_queue"],
+            [other_player_id],
+        )
 
     def test_spotify_playback_failure_does_not_start_round(self):
         leader_id = self._start_one_song_game()
@@ -228,7 +427,10 @@ class GameApiTests(unittest.TestCase):
         app_module.selected_device_id = "computer-device"
         with patch.object(app_module.spotify, "play"):
             self.client.post("/api/players/{}/round/start".format(leader_id))
-        with patch.object(app_module.spotify, "pause") as pause:
+        with (
+            patch.object(app_module.spotify, "is_playing", return_value=True),
+            patch.object(app_module.spotify, "pause") as pause,
+        ):
             response = self.client.post(
                 "/api/players/{}/round/finish".format(leader_id)
             )
@@ -237,12 +439,33 @@ class GameApiTests(unittest.TestCase):
         self.assertEqual(response.json()["round_status"], "finished")
         pause.assert_called_once_with("computer-device")
 
+    def test_finishing_paused_round_does_not_send_another_pause(self):
+        leader_id = self._start_one_song_game()
+        app_module.selected_device_id = "computer-device"
+        with patch.object(app_module.spotify, "play"):
+            self.client.post("/api/players/{}/round/start".format(leader_id))
+        with (
+            patch.object(app_module.spotify, "is_playing", return_value=False),
+            patch.object(app_module.spotify, "pause") as pause,
+        ):
+            response = self.client.post(
+                "/api/players/{}/round/finish".format(leader_id)
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["round_status"], "finished")
+        pause.assert_not_called()
+
     def test_round_remains_active_if_spotify_cannot_pause(self):
         leader_id = self._start_one_song_game()
         app_module.selected_device_id = "computer-device"
         with patch.object(app_module.spotify, "play"):
             self.client.post("/api/players/{}/round/start".format(leader_id))
         with patch.object(
+            app_module.spotify,
+            "is_playing",
+            return_value=True,
+        ), patch.object(
             app_module.spotify,
             "pause",
             side_effect=RuntimeError("Spotify indisponível."),
@@ -260,7 +483,8 @@ class GameApiTests(unittest.TestCase):
         with patch.object(app_module.spotify, "play"):
             self.client.post("/api/players/{}/round/start".format(leader_id))
         with patch.object(app_module.spotify, "pause"):
-            self.client.post("/api/players/{}/round/finish".format(leader_id))
+            with patch.object(app_module.spotify, "is_playing", return_value=False):
+                self.client.post("/api/players/{}/round/finish".format(leader_id))
         with patch.object(app_module.spotify, "play") as play:
             response = self.client.post(
                 "/api/players/{}/round/start".format(leader_id)
@@ -278,6 +502,90 @@ class GameApiTests(unittest.TestCase):
         response = remote_client.get("/api/spotify/devices")
 
         self.assertEqual(response.status_code, 403)
+
+    def test_spotify_client_id_config_is_local_only(self):
+        remote_client = TestClient(
+            app_module.app,
+            client=("192.168.1.50", 12345),
+        )
+
+        get_response = remote_client.get("/api/spotify/config")
+        put_response = remote_client.put(
+            "/api/spotify/config",
+            json={"client_id": "untrusted"},
+        )
+
+        self.assertEqual(get_response.status_code, 403)
+        self.assertEqual(put_response.status_code, 403)
+        self.assertEqual(app_module.spotify.client_id, "test-client")
+
+    def test_host_can_persist_and_reload_spotify_client_id(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config_path = Path(directory) / ".spotify_client_id"
+            with patch.object(app_module, "SPOTIFY_CLIENT_ID_PATH", config_path):
+                response = self.client.put(
+                    "/api/spotify/config",
+                    json={"client_id": "  local-client-id  "},
+                )
+                restored = SpotifyPlayback(app_module.load_saved_spotify_client_id())
+                current = self.client.get("/api/spotify/config").json()
+                state = self.client.get("/api/state").json()
+
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(config_path.read_text(encoding="utf-8").strip(), "local-client-id")
+            self.assertEqual(restored.client_id, "local-client-id")
+            self.assertEqual(current["client_id"], "local-client-id")
+            self.assertNotIn("local-client-id", str(state))
+            self.assertTrue(response.json()["persisted"])
+
+    def test_clearing_persisted_client_id_uses_environment_fallback(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config_path = Path(directory) / ".spotify_client_id"
+            config_path.write_text("saved-client-id", encoding="utf-8")
+            with (
+                patch.object(app_module, "SPOTIFY_CLIENT_ID_PATH", config_path),
+                patch.dict(os.environ, {"SPOTIFY_CLIENT_ID": "environment-client-id"}),
+            ):
+                app_module.spotify.set_client_id("saved-client-id")
+                response = self.client.put(
+                    "/api/spotify/config",
+                    json={"client_id": ""},
+                )
+
+            self.assertEqual(response.status_code, 200)
+            self.assertFalse(config_path.exists())
+            self.assertEqual(app_module.spotify.client_id, "environment-client-id")
+            self.assertFalse(response.json()["persisted"])
+
+    def test_changing_client_id_clears_spotify_authorization_and_device(self):
+        app_module.spotify.tokens = {
+            "access_token": "old-token",
+            "expires_at": 9999999999,
+        }
+        app_module.selected_device_id = "old-device"
+        with tempfile.TemporaryDirectory() as directory:
+            config_path = Path(directory) / ".spotify_client_id"
+            with patch.object(app_module, "SPOTIFY_CLIENT_ID_PATH", config_path):
+                response = self.client.put(
+                    "/api/spotify/config",
+                    json={"client_id": "new-client-id"},
+                )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(app_module.spotify.authorized)
+        self.assertEqual(app_module.selected_device_id, "")
+
+    def test_client_id_save_failure_is_reported_without_changing_active_id(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config_path = Path(directory)
+            with patch.object(app_module, "SPOTIFY_CLIENT_ID_PATH", config_path):
+                response = self.client.put(
+                    "/api/spotify/config",
+                    json={"client_id": "new-client-id"},
+                )
+
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(app_module.spotify.client_id, "test-client")
 
     def test_notebook_can_select_a_computer_spotify_device(self):
         app_module.spotify.tokens = {
@@ -332,8 +640,7 @@ class GameApiTests(unittest.TestCase):
         link = "spotify:track:4iV5W9uYEdYUVa79Axb7Rh"
         self.client.post("/api/players/{}/songs".format(first["id"]), json={"link": link})
         self.client.post("/api/players/{}/songs".format(second["id"]), json={"link": link})
-        with patch("quale_a_musica.game.random.shuffle", side_effect=lambda items: None):
-            return self.client.post("/api/start").json()["first_leader_id"]
+        return self.client.post("/api/start").json()["first_leader_id"]
 
 
 if __name__ == "__main__":
