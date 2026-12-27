@@ -3,8 +3,10 @@
 ## Objetivo
 
 Construir um jogo presencial em que cada participante usa o navegador do
-celular, enquanto um notebook na mesma rede Wi-Fi hospeda o servidor, coordena
-as rodadas e reproduz as faixas no Spotify.
+próprio celular, enquanto um notebook na mesma rede Wi-Fi hospeda o servidor e
+reproduz as faixas no Spotify. A pessoa que configura e inicia o jogo no
+notebook também participa pelo celular; durante a partida não há papel de
+organizador, somente o líder diferente em cada rodada.
 
 ## Princípios e proposta técnica inicial
 
@@ -15,21 +17,23 @@ as rodadas e reproduz as faixas no Spotify.
   validado no POC.
 - O jogo deve funcionar na rede local. A integração Spotify ainda precisa de
   internet.
-- Proposta para avaliar na primeira entrega: manter Python, migrar o servidor
-  do POC para uma aplicação estruturada com WebSockets e usar SQLite somente
-  se for necessário recuperar uma partida após reiniciar o servidor. A escolha
-  final de framework e persistência fica para a etapa inicial.
+- O estado da partida precisa durar apenas enquanto o servidor estiver
+  executando; recuperação após reinício e persistência em banco não são
+  requisitos da primeira versão.
+- O POC existente continua como referência de reprodução. O framework e a
+  estratégia de atualização em tempo real serão definidos ao preparar a base.
 
 ## Entregas intermediárias
 
 ### 0. Fechar regras e decisões de produto
 
-- Responder as dúvidas listadas no fim deste documento.
-- Definir o que o organizador pode fazer e quais ações cabem ao líder.
-- Confirmar o fluxo e os estados de uma rodada.
+- As regras de produto foram respondidas e consolidadas na seção
+  **Decisões confirmadas**.
+- Definir apenas as escolhas técnicas de implementação necessárias para a
+  primeira entrega.
 
-**Pronto quando:** as regras não tiverem ambiguidades que alterem o modelo de
-estado, a interface ou a pontuação.
+**Pronto quando:** as decisões abaixo estiverem representadas no modelo de
+estado e nas telas; escolhas técnicas não precisam bloquear o início.
 
 ### 1. Preparar a base do projeto
 
@@ -37,6 +41,7 @@ estado, a interface ou a pontuação.
 - Separar a integração Spotify do estado e das regras do jogo.
 - Definir configuração, logs, tratamento de erros e testes automatizados.
 - Registrar como iniciar o servidor no Windows e conectar celulares na rede.
+- Manter os dados da partida em memória, sem recuperação após reiniciar.
 
 **Pronto quando:** o servidor iniciar de forma reproduzível e os testes básicos
 rodarem em uma instalação limpa.
@@ -45,8 +50,13 @@ rodarem em uma instalação limpa.
 
 - Criar uma partida no notebook e gerar um código ou QR code de entrada.
 - Permitir que cada celular entre pelo navegador e informe seu nome.
-- Mostrar lista de participantes e permitir ao organizador iniciar a coleta de
-  músicas.
+- No notebook, permitir configurar quantas músicas cada jogador deve enviar.
+- Mostrar no notebook os jogadores conectados e quantas músicas cada um já
+  enviou.
+- Permitir iniciar a partida no notebook depois que todos tiverem enviado a
+  quantidade configurada.
+- Após o início, todos os participantes, inclusive quem iniciou a partida,
+  jogam pelo celular; não existe papel permanente de organizador.
 - Tratar nomes duplicados, saída e reconexão de um celular.
 
 **Pronto quando:** vários celulares entrarem na mesma sala e todos virem a
@@ -54,14 +64,17 @@ mesma lista de participantes.
 
 ### 3. Receber e validar as músicas
 
-- Permitir envio do número configurado de links por jogador (padrão: cinco).
+- Permitir o envio da quantidade configurada de links por jogador (padrão:
+  cinco).
 - Validar que o link corresponde a uma faixa Spotify compatível com o POC.
 - Associar cada faixa ao jogador que a enviou.
 - Mostrar progresso de envio sem revelar as respostas aos jogadores.
-- Impedir alterações após o organizador fechar a coleta.
+- Não permitir envio tardio, edição ou remoção depois do envio; cada envio
+  aceito permanece na partida.
 
-**Pronto quando:** o organizador puder fechar a coleta e o servidor tiver as
-faixas e seus autores sem duplicar envios acidentalmente.
+**Pronto quando:** a pessoa que está operando o notebook puder iniciar a
+partida, e o servidor tiver as faixas e seus autores sem duplicar envios
+acidentalmente.
 
 ### 4. Montar a ordem e escolher o líder
 
@@ -70,42 +83,57 @@ faixas e seus autores sem duplicar envios acidentalmente.
 - Definir como líder da rodada o autor da faixa escolhida.
 - Excluir o líder da disputa de palpites daquela rodada.
 - Informar a próxima rodada a todos os celulares.
+- Permitir faixas duplicadas; cada envio é uma rodada independente e seu
+  remetente será o líder daquela rodada.
 
-**Pronto quando:** cada faixa tocar no máximo uma vez, exceto quando uma regra
-explícita de repetição for aplicada, e o líder correto for mostrado.
+**Pronto quando:** cada envio aparecer uma vez na ordem sorteada e o líder
+correspondente a esse envio for mostrado.
 
 ### 5. Integrar rodada, líder e reprodução
 
 - Apresentar uma tela de líder diferente da tela dos demais jogadores.
-- Permitir ao líder iniciar/reiniciar a reprodução e encerrar a rodada,
-  conforme as regras aprovadas.
+- Mostrar cantor e faixa na tela do líder para consulta; esses dados podem
+  aparecer no notebook, embora isso não seja desejado.
+- Permitir ao líder iniciar/reiniciar a reprodução e encerrar a rodada.
+- Fazer do líder a única pessoa que registra quem pontuou ao fim da rodada.
+  Ele não participa dos palpites nem recebe pontos nessa rodada.
 - Enviar a URI da faixa ao dispositivo Spotify Connect do notebook usando a
   integração validada no POC.
 - Tratar faixa indisponível, dispositivo desconectado, autorização expirada e
   perda de Wi-Fi sem avançar silenciosamente o jogo.
+- Se a faixa não tocar, permitir ao líder encerrar a rodada, marcar “ninguém”
+  para cantor e título e seguir para a próxima.
 
 **Pronto quando:** comandos feitos no celular do líder controlarem o Spotify
-do notebook, e falhas forem exibidas de forma clara a quem pode agir.
+do notebook, e toda falha puder ser tratada pelo líder sem travar a partida.
 
 ### 6. Implementar palpites, desistências e fila
 
 - Exibir os botões de adivinhar e desistir aos jogadores elegíveis.
 - Registrar a ordem dos palpites no servidor pela chegada dos comandos.
-- Impedir palpites duplicados e excluir o líder da fila.
-- Mostrar a fila e os desistentes a todos, inclusive ao líder.
-- Aplicar a regra de reinício da música sem apagar indevidamente as ações já
-  feitas.
+- Mostrar a todos, inclusive ao líder, a fila de quem apertou “adivinhar”, os
+  desistentes e quem ainda não fez nada.
+- Ao desistir, marcar o jogador como desistente desta rodada. Se depois apertar
+  “adivinhar”, removê-lo da lista de desistentes e incluí-lo na fila de
+  palpites.
+- Não arbitrar respostas nem controlar tentativas; os jogadores conduzem os
+  palpites presencialmente. O servidor só registra e mostra as ações.
+- Excluir o líder da disputa e desses controles de jogador.
 
 **Pronto quando:** dois ou mais celulares produzirem a mesma ordem oficial em
-todas as telas e as regras de elegibilidade forem respeitadas.
+todas as telas e as três situações (aguardando, tentando adivinhar e
+desistente) forem atualizadas em tempo real.
 
 ### 7. Apurar respostas e calcular pontos
 
 - Ao encerrar a rodada, permitir selecionar quem acertou o cantor e quem
   acertou o título, incluindo “ninguém”.
 - Mostrar pontuação da rodada e placar acumulado.
-- Usar valores configuráveis: padrão de um ponto por cantor, um por título e
-  três por ambos, depois de esclarecer se “ambos” é pontuação total ou soma.
+- Permitir que jogadores diferentes recebam os pontos de cantor e de título.
+- Aplicar a pontuação configurável: padrão de um ponto por cantor, um por
+  título e três pontos no total quando a mesma pessoa acerta ambos.
+- Permitir ao líder fazer a apuração; o líder não pode ser selecionado como
+  pontuador na própria rodada.
 - Garantir que o placar seja atualizado uma única vez por rodada.
 
 **Pronto quando:** os resultados forem iguais em todas as telas e repetição ou
@@ -114,10 +142,13 @@ reenvio da confirmação não duplicar pontos.
 ### 8. Fechar partida e exibir resultado final
 
 - Avançar automaticamente após a apuração.
-- Encerrar quando todas as faixas tiverem sido usadas ou quando o organizador
-  cancelar a partida.
+- Encerrar quando todas as faixas tiverem sido usadas ou quando a pessoa que
+  iniciou o jogo encerrar a partida no notebook entre rodadas, antes do início
+  da música.
 - Exibir pontuação final, vencedores e empates.
 - Oferecer uma forma simples de iniciar uma nova partida.
+- Ao encerrar antecipadamente, manter os pontos já conquistados e exibir os
+  vencedores como no encerramento normal.
 
 **Pronto quando:** a partida terminar no momento correto e o placar final
 corresponder à soma das rodadas.
@@ -129,41 +160,39 @@ corresponder à soma das rodadas.
 - Evitar que botões sejam enviados duas vezes por toque repetido.
 - Mostrar o endereço local do servidor e orientar sobre firewall e Wi-Fi.
 - Fazer uma partida completa de teste com vários celulares.
+- Exigir pelo menos dois jogadores e não impor limite máximo na primeira
+  versão.
 
 **Pronto quando:** uma partida completa puder ser conduzida sem intervenção
 técnica fora dos controles previstos na interface.
 
-## Dúvidas em aberto
+## Decisões confirmadas
 
-1. **Participação do organizador:** o organizador joga e tenta adivinhar? Se
-   sim, usa o notebook ou entra também pelo próprio celular?
-2. **Autoridade na rodada:** o líder inicia/reinicia e encerra a rodada, ou só
-   controla a música e o organizador confirma o fim?
-3. **Tentativas:** quem aperta “adivinhar” ganha uma tentativa única? Se errar,
-   o próximo da fila tenta automaticamente? Há limite de tempo para responder?
-4. **Palpites simultâneos:** a ordem do servidor é suficiente para decidir
-   quem foi primeiro?
-5. **Desistência:** desistir remove o jogador apenas da rodada atual? Pode
-   voltar após a música ser reiniciada?
-6. **Pontuação:** “ambos” vale três pontos no total ou três além dos pontos de
-   cantor e título? Cantor e título podem ser atribuídos a pessoas diferentes?
-7. **Apuração:** quem escolhe os jogadores que acertaram — organizador,
-   líder, ou ambos? O líder conhece a faixa porque foi quem a enviou; isso é
-   aceitável para a apuração?
-8. **Envio de faixas:** o número de faixas é configurável por partida? Jogadores
-   podem enviar mais tarde, editar ou remover faixas antes do início?
-9. **Links repetidos:** faixas duplicadas são permitidas? Se uma mesma faixa
-   for enviada por duas pessoas, quem será o líder?
-10. **Falha de faixa:** o que fazer se o Spotify não conseguir reproduzir uma
-    faixa — pular, tentar novamente ou cancelar a partida?
-11. **Tamanho da partida:** existe um mínimo ou máximo desejado de jogadores?
-12. **Persistência:** é necessário recuperar a partida se o notebook ou o
-    servidor reiniciar, ou basta manter os dados enquanto o processo estiver
-    rodando?
-13. **Privacidade da resposta:** o título/artista pode aparecer no notebook
-    durante a rodada? Deve ser ocultado também da interface do líder?
-14. **Encerramento antecipado:** o organizador pode cancelar uma partida em
-    andamento? Deve haver pausa geral?
+- **Papéis:** todos entram e jogam pelo próprio celular. A pessoa que inicia a
+  partida configura o servidor no notebook e também joga; ela não mantém
+  privilégios de organizador depois de iniciar.
+- **Configuração e início:** no notebook, configurar opções da partida e a
+  quantidade de músicas por jogador, acompanhar nomes e progresso de envio e
+  iniciar quando todos completarem o envio.
+- **Líder:** o remetente da faixa da rodada. Pode ver cantor/título, iniciar ou
+  reiniciar a reprodução, encerrar a rodada e atribuir quem pontuou. Não pode
+  palpitar nem pontuar nessa rodada.
+- **Palpites:** o servidor registra a ordem de chegada dos botões “adivinhar”,
+  quem desistiu e quem ainda não fez nada. Os jogadores controlam os palpites
+  presencialmente; o servidor não arbitra tentativas ou respostas. Quem
+  desistiu pode apertar “adivinhar” depois e retornar à fila.
+- **Pontuação:** cantor e título podem ser atribuídos a jogadores diferentes.
+  O acerto de apenas um vale um ponto; o acerto dos dois pela mesma pessoa vale
+  três pontos no total.
+- **Músicas:** número por jogador configurável no início. Não há envio tardio,
+  edição ou remoção. Links repetidos são aceitos como rodadas independentes.
+- **Erro de reprodução:** o líder encerra a rodada sem atribuir pontos por
+  cantor ou título, e o jogo segue.
+- **Partida:** mínimo de dois jogadores, sem máximo definido. Pode ser
+  encerrada no notebook entre rodadas; o placar atual determina os vencedores.
+- **Persistência e metadados:** não é necessário recuperar a partida após
+  reiniciar o servidor. Cantor/título devem aparecer para o líder; podem
+  aparecer no notebook, embora seja preferível não exibi-los ali.
 
-As respostas podem ser decididas etapa por etapa; não é necessário resolver
-todas antes da primeira entrega.
+Não há dúvidas de regra de produto pendentes. As escolhas técnicas que
+aparecerem serão documentadas na entrega correspondente.
