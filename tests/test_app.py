@@ -7,7 +7,7 @@ import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
@@ -36,6 +36,8 @@ class GameApiTests(unittest.TestCase):
     def test_serves_notebook_and_player_pages(self):
         host_page = self.client.get("/")
         self.assertEqual(host_page.status_code, 200)
+        self.assertIn("<h1>Qualé a Música?</h1>", host_page.text)
+        self.assertIn('id="playersTable"', host_page.text)
         self.assertIn('target="_blank" rel="noopener noreferrer"', host_page.text)
         self.assertIn('id="pointsArtist"', host_page.text)
         self.assertIn("spotifyClientId", host_page.text)
@@ -44,14 +46,23 @@ class GameApiTests(unittest.TestCase):
         self.assertIn("Dispositivos: ${devices}", host_page.text)
         player_page = self.client.get("/play")
         self.assertEqual(player_page.status_code, 200)
+        self.assertIn("<h1>Qualé a Música?</h1>", player_page.text)
+        self.assertIn('id="playersTable"', player_page.text)
         self.assertIn("Retomar música", player_page.text)
         self.assertIn('$("finishRound").disabled = roundActionPending', player_page.text)
-        self.assertIn('id="guessQueue"', player_page.text)
+        self.assertIn('id="guessButton"', player_page.text)
         self.assertIn('id="withdrawButton"', player_page.text)
         self.assertIn('id="scoringForm"', player_page.text)
-        self.assertIn('id="scoreboard"', player_page.text)
+        self.assertIn('|| state.round_status !== "playing"', player_page.text)
+        self.assertIn('Aguardando o Spotify iniciar a música...', player_page.text)
+        self.assertIn("PLAYBACK_START_GRACE_MS", player_page.text)
+        self.assertNotIn('id="guessQueue"', player_page.text)
+        self.assertNotIn('id="scoreboard"', player_page.text)
         self.assertIn('id="lastRoundSummary"', player_page.text)
         self.assertIn('id="finalResults"', player_page.text)
+        self.assertIn('localStorage.removeItem("qualemusica.playerId")', player_page.text)
+        self.assertIn('id="endGame"', host_page.text)
+        self.assertIn('id="newGame"', host_page.text)
         self.assertEqual(self.client.get("/health").json(), {"status": "ok"})
         self.assertEqual(self.client.get("/favicon.ico").status_code, 204)
 
@@ -281,6 +292,18 @@ class GameApiTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 403)
 
+    def test_remote_player_cannot_end_or_restart_game(self):
+        remote_client = TestClient(
+            app_module.app,
+            client=("192.168.1.50", 12345),
+        )
+
+        end_response = remote_client.post("/api/end")
+        new_game_response = remote_client.post("/api/new-game")
+
+        self.assertEqual(end_response.status_code, 403)
+        self.assertEqual(new_game_response.status_code, 403)
+
     def test_notebook_can_start_when_all_players_submitted(self):
         first = self.client.post("/api/players", json={"name": "Rafa"}).json()
         second = self.client.post("/api/players", json={"name": "Bia"}).json()
@@ -296,6 +319,67 @@ class GameApiTests(unittest.TestCase):
         self.assertEqual(
             self.client.get("/api/state").json()["current_leader_id"],
             response.json()["first_leader_id"],
+        )
+
+    def test_host_can_end_game_only_while_waiting_between_rounds(self):
+        leader_id = self._start_one_song_game()
+        app_module.selected_device_id = "computer-device"
+        with patch.object(app_module.spotify, "play"):
+            self.client.post(
+                "/api/players/{}/round/start".format(leader_id)
+            )
+
+        active_round_response = self.client.post("/api/end")
+        self.assertEqual(active_round_response.status_code, 409)
+
+        app_module.lobby.finish_round(leader_id)
+        app_module.lobby.score_round(leader_id, None, None)
+        app_module.lobby.advance_after_scoring()
+        response = self.client.post("/api/end")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["phase"], "finished")
+        self.assertEqual(response.json()["finish_reason"], "ended_early")
+        self.assertEqual(response.json()["round_number"], 1)
+
+    def test_new_game_resets_lobby_and_broadcasts_while_preserving_spotify(self):
+        old_player_id = self._start_one_song_game()
+        app_module.selected_device_id = "computer-device"
+        app_module.spotify.tokens = {
+            "access_token": "test-token",
+            "expires_at": 9999999999,
+        }
+        spotify_before = app_module.spotify
+
+        not_finished = self.client.post("/api/new-game")
+        self.assertEqual(not_finished.status_code, 409)
+
+        self.client.post("/api/end")
+        with self.client.websocket_connect(
+            "/ws?player_id={}".format(old_player_id)
+        ) as websocket:
+            websocket.receive_json()
+            response = self.client.post("/api/new-game")
+            reset_state = websocket.receive_json()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(reset_state["players"], [])
+        self.assertEqual(response.json()["players"], [])
+        self.assertEqual(response.json()["phase"], "collecting")
+        self.assertEqual(response.json()["songs_per_player"], 5)
+        self.assertEqual(
+            (
+                response.json()["points_artist"],
+                response.json()["points_title"],
+                response.json()["points_both"],
+            ),
+            (1, 1, 3),
+        )
+        self.assertEqual(app_module.selected_device_id, "computer-device")
+        self.assertIs(app_module.spotify, spotify_before)
+        self.assertEqual(
+            self.client.get("/api/players/{}".format(old_player_id)).status_code,
+            404,
         )
 
     def test_only_round_leader_can_view_current_song_metadata(self):
@@ -435,6 +519,37 @@ class GameApiTests(unittest.TestCase):
         self.assertEqual(response.json()["guess_queue"], [other_player_id])
         is_playing.assert_called_once_with("computer-device")
         pause.assert_called_once_with("computer-device")
+
+    def test_guess_and_finish_succeed_when_spotify_returns_non_json_success_body(self):
+        leader_id = self._start_one_song_game()
+        app_module.selected_device_id = "computer-device"
+        other_player_id = next(
+            player_id for player_id in self.player_ids if player_id != leader_id
+        )
+        with patch.object(app_module.spotify, "play"):
+            self.client.post("/api/players/{}/round/start".format(leader_id))
+
+        response_body = MagicMock()
+        response_body.__enter__.return_value = response_body
+        response_body.read.return_value = b"OK"
+        response_body.status = 200
+        with (
+            patch.object(app_module.spotify, "is_playing", return_value=True),
+            patch(
+                "quale_a_musica.spotify_playback.urlopen",
+                return_value=response_body,
+            ),
+        ):
+            guess_response = self.client.post(
+                "/api/players/{}/round/guess".format(other_player_id)
+            )
+            finish_response = self.client.post(
+                "/api/players/{}/round/finish".format(leader_id)
+            )
+
+        self.assertEqual(guess_response.status_code, 200)
+        self.assertEqual(finish_response.status_code, 200)
+        self.assertEqual(finish_response.json()["round_status"], "finished")
 
     def test_guess_remains_registered_when_music_cannot_be_paused(self):
         leader_id = self._start_one_song_game()

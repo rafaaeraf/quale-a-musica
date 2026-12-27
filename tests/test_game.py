@@ -302,6 +302,47 @@ class GameLobbyTests(unittest.TestCase):
             set(final_state["winner_ids"]),
             set(lobby.players),
         )
+        self.assertEqual(final_state["finish_reason"], "all_songs_played")
+
+    def test_end_game_between_rounds_preserves_scores_and_selects_winners(self):
+        lobby = GameLobby(songs_per_player=1)
+        first_player = lobby.add_player("Rafa")
+        second_player = lobby.add_player("Bia")
+        for player in (first_player, second_player):
+            lobby.submit_song(player.id, "spotify:track:" + TRACK_ID)
+        with patch("quale_a_musica.game.random.shuffle", side_effect=lambda items: None):
+            leader_id = lobby.start_game().player_id
+
+        guesser_id = second_player.id if leader_id == first_player.id else first_player.id
+        lobby.finish_round(leader_id)
+        lobby.score_round(leader_id, guesser_id, guesser_id)
+        lobby.advance_after_scoring()
+
+        lobby.end_game()
+
+        state = lobby.snapshot(set())
+        self.assertEqual(state["phase"], "finished")
+        self.assertEqual(state["finish_reason"], "ended_early")
+        self.assertEqual(state["round_status"], "finished")
+        self.assertEqual(state["winner_ids"], [guesser_id])
+        self.assertEqual(lobby.players[guesser_id].score, 3)
+
+    def test_end_game_is_rejected_before_start_and_during_active_round(self):
+        lobby = GameLobby(songs_per_player=1)
+        with self.assertRaises(ValueError):
+            lobby.end_game()
+
+        first_player = lobby.add_player("Rafa")
+        second_player = lobby.add_player("Bia")
+        for player in (first_player, second_player):
+            lobby.submit_song(player.id, "spotify:track:" + TRACK_ID)
+        with patch("quale_a_musica.game.random.shuffle", side_effect=lambda items: None):
+            leader_id = lobby.start_game().player_id
+        lobby.start_round(leader_id)
+
+        with self.assertRaises(ValueError):
+            lobby.end_game()
+        self.assertEqual(lobby.phase, "playing")
 
     def _finished_scoring_round(self):
         lobby = GameLobby(songs_per_player=1)

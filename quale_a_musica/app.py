@@ -66,7 +66,7 @@ def load_saved_spotify_client_id() -> str:
     return saved_client_id or os.environ.get("SPOTIFY_CLIENT_ID", "").strip()
 
 
-app = FastAPI(title="Qual é a música?")
+app = FastAPI(title="Qualé a Música?")
 lobby = GameLobby()
 spotify = SpotifyPlayback(load_saved_spotify_client_id())
 selected_device_id = ""
@@ -454,6 +454,39 @@ async def start_game(request: Request) -> dict[str, str]:
         "phase": lobby.phase,
         "first_leader_id": first_submission.player_id,
     }
+
+
+@app.post("/api/end")
+async def end_game(request: Request) -> dict:
+    if not is_loopback_request(request):
+        raise HTTPException(
+            status_code=403,
+            detail="A partida só pode ser encerrada pelo painel do notebook.",
+        )
+    try:
+        lobby.end_game()
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    await connections.broadcast()
+    return public_snapshot()
+
+
+@app.post("/api/new-game")
+async def start_new_game(request: Request) -> dict:
+    global lobby
+    if not is_loopback_request(request):
+        raise HTTPException(
+            status_code=403,
+            detail="Uma nova partida só pode ser iniciada pelo painel do notebook.",
+        )
+    if lobby.phase != "finished":
+        raise HTTPException(
+            status_code=409,
+            detail="Encerre a partida atual antes de iniciar uma nova.",
+        )
+    lobby = GameLobby()
+    await connections.broadcast()
+    return public_snapshot()
 
 
 @app.get("/api/players/{player_id}/current-song")

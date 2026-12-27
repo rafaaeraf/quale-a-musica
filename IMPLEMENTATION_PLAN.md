@@ -1,4 +1,4 @@
-# Plano de implementação — Qual é a música?
+# Plano de implementação — Qualé a Música?
 
 ## Objetivo
 
@@ -182,25 +182,35 @@ reenvio da confirmação não duplicar pontos. O líder confirma a apuração um
 vez; resultados e placar são transmitidos em tempo real, e reenvios são
 rejeitados sem alterar a pontuação.
 
-### 8. Fechar partida e exibir resultado final — em andamento
+### 8. Fechar partida e exibir resultado final — concluída
 
 - Avançar automaticamente após a apuração. **Concluído.**
 - Encerrar quando todas as faixas tiverem sido usadas ou quando a pessoa que
   iniciou o jogo encerrar a partida no notebook entre rodadas, antes do início
-  da música. **Conclusão automática ao usar todas as faixas implementada;**
-  encerramento antecipado pelo notebook pendente.
+  da música. **Concluído.**
 - Exibir pontuação final, vencedores e empates. **Concluído.**
-- Oferecer uma forma simples de iniciar uma nova partida. **Pendente.**
+- Oferecer uma forma simples de iniciar uma nova partida. **Concluído:** o
+  painel do notebook pede confirmação e cria uma sala vazia.
 - Ao encerrar antecipadamente, manter os pontos já conquistados e exibir os
-  vencedores como no encerramento normal. **Pendente com o encerramento antecipado.**
+  vencedores como no encerramento normal. **Concluído.**
+- Ao criar outra sala, limpar jogadores, músicas, placar e configurações da
+  partida; manter a autorização Spotify e o dispositivo selecionado. Os
+  celulares precisam entrar novamente com os nomes. **Concluído.**
 
 **Pronto quando:** a partida terminar normalmente ou for encerrada
 antecipadamente, e o placar final corresponder à soma das rodadas. A
-progressão automática e o placar final já funcionam; resta permitir
-encerramento antecipado pelo notebook e iniciar uma nova partida.
+progressão automática, encerramento antecipado, placar final e criação de uma
+nova sala estão implementados.
 
 ### 9. Robustez e experiência presencial
 
+- No painel e nos celulares, consolidar a lista de jogadores, a ordem de
+  palpites, desistências e placar em uma tabela compartilhada, com jogadores
+  ativos primeiro, aguardando em seguida e desistentes por último.
+  **Concluído.**
+- Ocultar a mensagem de entrada e o progresso de envio após o início; manter
+  visíveis, mas desabilitados, os botões de palpite dos não líderes quando a
+  rodada não estiver aceitando palpites. **Concluído.**
 - Testar em navegadores móveis e em diferentes tamanhos de tela.
 - Testar reconexão, recarregamento, latência e desconexão do notebook.
 - Evitar que botões sejam enviados duas vezes por toque repetido.
@@ -214,6 +224,7 @@ técnica fora dos controles previstos na interface.
 
 ## Decisões confirmadas
 
+- **Nome:** o jogo é chamado **Qualé a Música?**
 - **Papéis:** todos entram e jogam pelo próprio celular. A pessoa que inicia a
   partida configura o servidor no notebook e também joga; ela não mantém
   privilégios de organizador depois de iniciar.

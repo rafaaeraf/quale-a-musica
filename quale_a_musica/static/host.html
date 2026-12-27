@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Qual é a música? — configuração</title>
+  <title>Qualé a Música? — configuração</title>
   <style>
     body { font: 16px system-ui, sans-serif; max-width: 48rem; margin: 2rem auto; padding: 0 1rem; }
     h1 { font-size: 1.6rem; }
@@ -15,13 +15,17 @@
     .points-input { width: 5rem; }
     #spotifyDevice { min-width: 16rem; }
     #spotifyClientId { width: min(100%, 28rem); }
-    #players { padding-left: 1.25rem; }
     #message { min-height: 1.5rem; color: #a12622; }
     .hint { color: #555; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; margin: .75rem 0; }
+    th, td { padding: .5rem; border-bottom: 1px solid #ddd; text-align: left; }
+    .player-name { white-space: nowrap; }
+    .role-badge { margin-left: .4rem; color: #555; font-size: .85em; }
   </style>
 </head>
 <body>
-  <h1>Qual é a música?</h1>
+  <h1>Qualé a Música?</h1>
   <p>Configuração da sala. Cada jogador entra pelo próprio celular.</p>
   <section>
     <h2>Spotify no notebook</h2>
@@ -66,9 +70,27 @@
   <p id="message" role="status"></p>
   <p id="settingsHint" class="hint"></p>
   <button id="startGame" disabled>Iniciar partida</button>
+  <button id="endGame" type="button" hidden>Encerrar partida</button>
+  <p id="endGameHint" class="hint" hidden>
+    Disponível somente entre rodadas, antes do início da próxima música.
+  </p>
+  <button id="newGame" type="button" hidden>Iniciar nova partida</button>
   <p id="gameStatus" role="status" hidden></p>
   <h2>Jogadores (<span id="playerCount">0</span>)</h2>
-  <ul id="players"></ul>
+  <div class="table-wrap">
+    <table id="playersTable">
+      <thead>
+        <tr>
+          <th scope="col">Nome</th>
+          <th scope="col">Conexão</th>
+          <th scope="col">Palpite</th>
+          <th scope="col">Pontuação</th>
+          <th id="songsHeader" scope="col">Músicas</th>
+        </tr>
+      </thead>
+      <tbody id="players"></tbody>
+    </table>
+  </div>
   <h2>Endereço para entrar pelo celular</h2>
   <img id="phoneQr" alt="QR code para entrar no jogo pelo celular" hidden>
   <ul id="phoneUrls"></ul>
@@ -89,6 +111,10 @@ function render(state) {
     : "";
   $("startGame").disabled = !state.can_start;
   $("startGame").hidden = state.phase !== "collecting";
+  $("endGame").hidden =
+    state.phase !== "playing" || state.round_status !== "waiting";
+  $("endGameHint").hidden = $("endGame").hidden;
+  $("newGame").hidden = state.phase !== "finished";
   $("gameStatus").hidden =
     state.phase !== "playing" && state.phase !== "finished";
   if (state.phase === "playing") {
@@ -101,16 +127,60 @@ function render(state) {
       .map(id => state.players.find(player => player.id === id)?.name)
       .filter(name => name)
       .join(", ");
+    const finishedLabel = state.finish_reason === "ended_early"
+      ? "Partida encerrada antecipadamente"
+      : "Partida concluída";
     $("gameStatus").textContent = winners
-      ? `Partida concluída. Vencedor(es): ${winners}.`
-      : "Partida concluída.";
+      ? `${finishedLabel}. Vencedor(es): ${winners}.`
+      : `${finishedLabel}.`;
   }
   $("playerCount").textContent = state.players.length;
+  const guessOrder = new Map(
+    (state.guess_queue || []).map((playerId, index) => [playerId, index])
+  );
+  const withdrawnPlayerIds = new Set(state.withdrawn_player_ids || []);
+  const playersInJoinOrder = new Map(
+    state.players.map((player, index) => [player.id, index])
+  );
+  const category = playerId => guessOrder.has(playerId)
+    ? 0
+    : withdrawnPlayerIds.has(playerId) ? 2 : 1;
+  const orderedPlayers = [...state.players].sort((first, second) => {
+    const firstCategory = category(first.id);
+    const secondCategory = category(second.id);
+    if (firstCategory !== secondCategory) return firstCategory - secondCategory;
+    if (firstCategory === 0) {
+      return guessOrder.get(first.id) - guessOrder.get(second.id);
+    }
+    return playersInJoinOrder.get(first.id) - playersInJoinOrder.get(second.id);
+  });
+  $("songsHeader").hidden = state.phase !== "collecting";
   $("players").replaceChildren();
-  for (const player of state.players) {
-    const item = document.createElement("li");
-    item.textContent = `${player.name} — ${player.songs_submitted}/${state.songs_per_player} músicas — ${player.score} ponto(s) — ${player.connected ? "conectado" : "desconectado"}`;
-    $("players").append(item);
+  for (const player of orderedPlayers) {
+    const row = document.createElement("tr");
+    const name = document.createElement("td");
+    name.className = "player-name";
+    name.textContent = player.name;
+    if (state.phase === "playing" && player.id === state.current_leader_id) {
+      const badge = document.createElement("span");
+      badge.className = "role-badge";
+      badge.textContent = "Líder";
+      name.append(" ");
+      name.append(badge);
+    }
+    const connection = document.createElement("td");
+    connection.textContent = player.connected ? "Conectado" : "Desconectado";
+    const guess = document.createElement("td");
+    guess.textContent = guessOrder.has(player.id)
+      ? String(guessOrder.get(player.id) + 1)
+      : withdrawnPlayerIds.has(player.id) ? "Desistiu" : "";
+    const score = document.createElement("td");
+    score.textContent = String(player.score);
+    const songs = document.createElement("td");
+    songs.textContent = `${player.songs_submitted}/${state.songs_per_player}`;
+    songs.hidden = state.phase !== "collecting";
+    row.append(name, connection, guess, score, songs);
+    $("players").append(row);
   }
   $("phoneUrls").replaceChildren();
   const phoneQr = $("phoneQr");
@@ -267,6 +337,36 @@ $("startGame").addEventListener("click", async () => {
     const result = await response.json();
     if (!response.ok) throw new Error(result.detail || "Não foi possível iniciar.");
     $("gameStatus").textContent = "Partida iniciada.";
+  } catch (error) {
+    $("message").textContent = error.message;
+  }
+});
+
+$("endGame").addEventListener("click", async () => {
+  if (!window.confirm(
+    "Encerrar a partida agora? O placar atual será mantido."
+  )) return;
+  $("message").textContent = "";
+  try {
+    const response = await fetch("/api/end", { method: "POST" });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.detail || "Não foi possível encerrar a partida.");
+    render(result);
+  } catch (error) {
+    $("message").textContent = error.message;
+  }
+});
+
+$("newGame").addEventListener("click", async () => {
+  if (!window.confirm(
+    "Iniciar uma sala nova? Jogadores, músicas e placar atuais serão apagados."
+  )) return;
+  $("message").textContent = "";
+  try {
+    const response = await fetch("/api/new-game", { method: "POST" });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.detail || "Não foi possível criar uma nova partida.");
+    render(result);
   } catch (error) {
     $("message").textContent = error.message;
   }

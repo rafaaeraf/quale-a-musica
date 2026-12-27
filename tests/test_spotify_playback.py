@@ -56,6 +56,7 @@ class SpotifyPlaybackTests(unittest.TestCase):
         self.assertEqual(args[0], "PUT")
         self.assertIn("device_id=device-id", args[1])
         self.assertEqual(args[2], {"uris": ["spotify:track:track-id"]})
+        self.assertFalse(kwargs["expect_json"])
 
     def test_pause_targets_selected_device(self):
         spotify = SpotifyPlayback("client-id")
@@ -63,9 +64,21 @@ class SpotifyPlaybackTests(unittest.TestCase):
         with patch.object(spotify, "_api_request") as api_request:
             spotify.pause("device-id")
 
-        args, _ = api_request.call_args
+        args, kwargs = api_request.call_args
         self.assertEqual(args[0], "PUT")
         self.assertIn("/me/player/pause?device_id=device-id", args[1])
+        self.assertFalse(kwargs["expect_json"])
+
+    def test_pause_accepts_non_json_body_when_spotify_returns_success(self):
+        spotify = SpotifyPlayback("client-id")
+        spotify.tokens = {"access_token": "access", "expires_at": 9999999999}
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.read.return_value = b"OK"
+        response.status = 200
+
+        with patch("quale_a_musica.spotify_playback.urlopen", return_value=response):
+            spotify.pause("device-id")
 
     def test_resume_targets_selected_device_without_track_uri(self):
         spotify = SpotifyPlayback("client-id")
@@ -73,10 +86,11 @@ class SpotifyPlaybackTests(unittest.TestCase):
         with patch.object(spotify, "_api_request") as api_request:
             spotify.resume("device-id")
 
-        args, _ = api_request.call_args
+        args, kwargs = api_request.call_args
         self.assertEqual(args[0], "PUT")
         self.assertIn("/me/player/play?device_id=device-id", args[1])
         self.assertEqual(len(args), 2)
+        self.assertFalse(kwargs["expect_json"])
 
     def test_is_playing_only_reports_selected_active_device(self):
         spotify = SpotifyPlayback("client-id")
@@ -104,7 +118,7 @@ class SpotifyPlaybackTests(unittest.TestCase):
 
         with patch("quale_a_musica.spotify_playback.urlopen", return_value=response):
             with self.assertRaisesRegex(RuntimeError, "resposta inválida \\(HTTP 200\\)"):
-                spotify.pause("device-id")
+                spotify._api_request("GET", "/me/player")
 
     def test_changing_client_id_clears_authorization_and_pending_auth(self):
         spotify = SpotifyPlayback("old-client")

@@ -1,4 +1,4 @@
-# Qual é a música?
+# Qualé a Música?
 
 Jogo presencial de adivinhação musical. Todos os jogadores usam seus próprios
 celulares, inclusive quem configura e inicia a partida. Um notebook na mesma
@@ -26,9 +26,18 @@ faixa e, ao terminar a playlist, mostra os pontos e vencedores. O placar é
 compartilhado em tempo real.
 Antes do primeiro envio de música, o painel do notebook permite configurar os
 pontos para cantor, título e acerto de ambos pela mesma pessoa.
-O Spotify pode retornar respostas inválidas durante um comando de reprodução;
-essas falhas agora são apresentadas como erros do servidor, sem resposta HTTP
-500 inesperada para os jogadores.
+O painel e os celulares compartilham uma tabela de jogadores com conexão,
+ordem dos palpites, desistência e pontuação; durante a coleta ela também mostra
+o progresso de envio das músicas. Após o início da partida, as mensagens de
+entrada e progresso de envio somem, e os botões de palpite ficam visíveis mas
+desabilitados fora da janela de palpites.
+Os comandos de tocar, retomar e pausar tratam uma resposta HTTP de sucesso como
+sucesso sem exigir corpo JSON; o Spotify pode retornar texto mesmo quando a
+ação foi executada.
+O painel do notebook permite encerrar a partida entre rodadas, preservando o
+placar, e iniciar uma nova sala. Uma nova sala limpa jogadores, músicas,
+pontuação e configurações da partida; os celulares precisam entrar novamente.
+A autorização Spotify e o dispositivo selecionado são mantidos.
 
 - [Plano de implementação](IMPLEMENTATION_PLAN.md)
 - [Instruções do POC Spotify](README_POC.md)

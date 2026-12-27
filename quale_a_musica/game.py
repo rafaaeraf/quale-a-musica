@@ -54,6 +54,7 @@ class GameLobby:
     withdrawn_player_ids: list[str] = field(default_factory=list)
     round_results: dict[str, RoundResult] = field(default_factory=dict)
     last_round_result: RoundResult | None = None
+    finish_reason: str | None = None
 
     def add_player(self, name: str) -> Player:
         if self.phase != "collecting":
@@ -150,6 +151,7 @@ class GameLobby:
         random.shuffle(self.playlist)
         self.round_index = 0
         self.last_round_result = None
+        self.finish_reason = None
         self.phase = "playing"
         self.round_status = "waiting"
         return self.playlist[self.round_index]
@@ -248,8 +250,22 @@ class GameLobby:
         if self.round_index == len(self.playlist):
             self.phase = "finished"
             self.round_status = "finished"
+            self.finish_reason = "all_songs_played"
         else:
             self.round_status = "waiting"
+
+    def end_game(self) -> None:
+        if self.phase != "playing":
+            raise ValueError("Não há uma partida em andamento.")
+        if self.round_status != "waiting":
+            raise ValueError(
+                "A partida só pode ser encerrada entre rodadas, antes da música começar."
+            )
+        self.phase = "finished"
+        self.round_status = "finished"
+        self.finish_reason = "ended_early"
+        self.guess_queue.clear()
+        self.withdrawn_player_ids.clear()
 
     def register_guess(self, player_id: str) -> None:
         self._validate_guess_action(player_id)
@@ -312,6 +328,7 @@ class GameLobby:
         return {
             "phase": self.phase,
             "round_status": self.round_status,
+            "finish_reason": self.finish_reason,
             "round_number": (
                 self.round_index + 1
                 if current_submission is not None

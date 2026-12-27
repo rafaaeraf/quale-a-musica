@@ -92,6 +92,7 @@ class SpotifyPlayback:
             "PUT",
             "/me/player/play?" + urlencode({"device_id": device_id}),
             {"uris": [track_uri]},
+            expect_json=False,
         )
 
     def resume(self, device_id: str) -> None:
@@ -100,6 +101,7 @@ class SpotifyPlayback:
         self._api_request(
             "PUT",
             "/me/player/play?" + urlencode({"device_id": device_id}),
+            expect_json=False,
         )
 
     def pause(self, device_id: str) -> None:
@@ -108,6 +110,7 @@ class SpotifyPlayback:
         self._api_request(
             "PUT",
             "/me/player/pause?" + urlencode({"device_id": device_id}),
+            expect_json=False,
         )
 
     def is_playing(self, device_id: str) -> bool:
@@ -129,7 +132,13 @@ class SpotifyPlayback:
         artists = ", ".join(artist["name"] for artist in result.get("artists", []))
         return {"title": result["name"], "artist": artists}
 
-    def _api_request(self, method: str, path: str, body: dict | None = None):
+    def _api_request(
+        self,
+        method: str,
+        path: str,
+        body: dict | None = None,
+        expect_json: bool = True,
+    ):
         data = None if body is None else json.dumps(body).encode("utf-8")
         request = Request(
             API_URL + path,
@@ -143,7 +152,7 @@ class SpotifyPlayback:
         try:
             with urlopen(request, timeout=15) as response:
                 response_body = response.read()
-                if not response_body:
+                if not response_body or not expect_json:
                     return None
                 try:
                     return json.loads(response_body)
