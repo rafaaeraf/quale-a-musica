@@ -90,7 +90,7 @@ mesma lista de participantes. Validado com dois jogadores no navegador.
 links no estado público, e o notebook puder iniciar após todos completarem.
 Validado por testes e pelo fluxo de navegador.
 
-### 4. Montar a ordem e escolher o líder — em andamento
+### 4. Montar a ordem e escolher o líder — concluída
 
 - Embaralhar as faixas no servidor uma única vez por partida.
 - Manter a associação faixa–autor durante toda a partida.
@@ -99,15 +99,16 @@ Validado por testes e pelo fluxo de navegador.
 - Excluir o líder da disputa de palpites daquela rodada.
 - Informar a liderança inicial a todos os celulares e no notebook.
 - Avançar pelas faixas restantes e escolher o líder de cada rodada seguinte.
+  **Concluído:** a apuração leva à próxima faixa e atualiza o líder em todas as
+  telas.
 - Permitir faixas duplicadas; cada envio é uma rodada independente e seu
   remetente será o líder daquela rodada.
 
 **Pronto quando:** cada envio aparecer uma vez na ordem sorteada e o líder
-correspondente a cada rodada for mostrado. A ordem aleatória, associação ao
-remetente e liderança inicial estão implementadas; a progressão de rodadas
-continua pendente.
+correspondente a cada rodada for mostrado. Playlist embaralhada, associação
+faixa–remetente e mudança de líder entre rodadas foram implementadas.
 
-### 5. Integrar rodada, líder e reprodução — em andamento
+### 5. Integrar rodada, líder e reprodução — concluída para a primeira rodada
 
 - Apresentar uma tela de líder diferente da tela dos demais jogadores.
 - Mostrar cantor e faixa somente na tela do líder para consulta.
@@ -136,8 +137,8 @@ continua pendente.
 **Pronto quando:** comandos feitos no celular do líder controlarem o Spotify
 do notebook, e toda falha puder ser tratada pelo líder sem travar a partida.
 A autorização, seleção do dispositivo, controles de iniciar/retomar/encerrar e
-consulta do estado de reprodução para a primeira rodada estão implementados.
-Apuração e progressão para a próxima faixa continuam pendentes.
+consulta do estado de reprodução para a rodada estão implementados. A
+apuração também está implementada na etapa 7.
 
 ### 6. Implementar palpites, desistências e fila — concluída
 
@@ -159,38 +160,44 @@ Apuração e progressão para a próxima faixa continuam pendentes.
 **Pronto quando:** dois ou mais celulares produzirem a mesma ordem oficial em
 todas as telas e as três situações (aguardando, tentando adivinhar e
 desistente) forem atualizadas em tempo real. A fila ordenada, desistência
-reversível e atualização em tempo real estão implementadas; a líder também
-acompanha os três estados. A apuração dos acertos e a pontuação são o próximo
-passo.
+reversível e atualização em tempo real estão implementadas; o líder também
+acompanha os três estados.
 
-### 7. Apurar respostas e calcular pontos
+### 7. Apurar respostas e calcular pontos — concluída
 
 - Ao encerrar a rodada, permitir selecionar quem acertou o cantor e quem
-  acertou o título, incluindo “ninguém”.
-- Mostrar pontuação da rodada e placar acumulado.
+  acertou o título, incluindo “ninguém”. **Concluído.**
+- Mostrar pontuação da rodada e placar acumulado. **Concluído.**
 - Permitir que jogadores diferentes recebam os pontos de cantor e de título.
-- Aplicar a pontuação configurável: padrão de um ponto por cantor, um por
-  título e três pontos no total quando a mesma pessoa acerta ambos.
+  **Concluído.**
+- Aplicar pontuação configurável antes do primeiro envio: padrão de um ponto
+  por cantor, um por título e três pontos no total quando a mesma pessoa acerta
+  ambos. **Concluído.**
 - Permitir ao líder fazer a apuração; o líder não pode ser selecionado como
-  pontuador na própria rodada.
-- Garantir que o placar seja atualizado uma única vez por rodada.
+  pontuador na própria rodada. **Concluído.**
+- Garantir que o placar seja atualizado uma única vez por rodada. **Concluído.**
 
 **Pronto quando:** os resultados forem iguais em todas as telas e repetição ou
-reenvio da confirmação não duplicar pontos.
+reenvio da confirmação não duplicar pontos. O líder confirma a apuração uma
+vez; resultados e placar são transmitidos em tempo real, e reenvios são
+rejeitados sem alterar a pontuação.
 
-### 8. Fechar partida e exibir resultado final
+### 8. Fechar partida e exibir resultado final — em andamento
 
-- Avançar automaticamente após a apuração.
+- Avançar automaticamente após a apuração. **Concluído.**
 - Encerrar quando todas as faixas tiverem sido usadas ou quando a pessoa que
   iniciou o jogo encerrar a partida no notebook entre rodadas, antes do início
-  da música.
-- Exibir pontuação final, vencedores e empates.
-- Oferecer uma forma simples de iniciar uma nova partida.
+  da música. **Conclusão automática ao usar todas as faixas implementada;**
+  encerramento antecipado pelo notebook pendente.
+- Exibir pontuação final, vencedores e empates. **Concluído.**
+- Oferecer uma forma simples de iniciar uma nova partida. **Pendente.**
 - Ao encerrar antecipadamente, manter os pontos já conquistados e exibir os
-  vencedores como no encerramento normal.
+  vencedores como no encerramento normal. **Pendente com o encerramento antecipado.**
 
-**Pronto quando:** a partida terminar no momento correto e o placar final
-corresponder à soma das rodadas.
+**Pronto quando:** a partida terminar normalmente ou for encerrada
+antecipadamente, e o placar final corresponder à soma das rodadas. A
+progressão automática e o placar final já funcionam; resta permitir
+encerramento antecipado pelo notebook e iniciar uma nova partida.
 
 ### 9. Robustez e experiência presencial
 

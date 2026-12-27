@@ -1,6 +1,6 @@
 import unittest
 from urllib.parse import parse_qs, urlparse
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from quale_a_musica.spotify_playback import SpotifyPlayback
 
@@ -93,6 +93,18 @@ class SpotifyPlaybackTests(unittest.TestCase):
             self.assertFalse(spotify.is_playing("another-device"))
 
         api_request.assert_any_call("GET", "/me/player")
+
+    def test_api_request_reports_non_json_success_body_as_spotify_error(self):
+        spotify = SpotifyPlayback("client-id")
+        spotify.tokens = {"access_token": "access", "expires_at": 9999999999}
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.read.return_value = b"Internal Server Error"
+        response.status = 200
+
+        with patch("quale_a_musica.spotify_playback.urlopen", return_value=response):
+            with self.assertRaisesRegex(RuntimeError, "resposta inválida \\(HTTP 200\\)"):
+                spotify.pause("device-id")
 
     def test_changing_client_id_clears_authorization_and_pending_auth(self):
         spotify = SpotifyPlayback("old-client")

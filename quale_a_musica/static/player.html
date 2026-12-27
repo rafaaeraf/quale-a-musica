@@ -12,6 +12,8 @@
     #leaderControls { border: 1px solid #bbb; border-radius: .5rem; padding: 1rem; }
     #message { min-height: 1.5rem; color: #a12622; }
     .hint { color: #555; }
+    fieldset { margin-top: 1rem; }
+    select { box-sizing: border-box; font: inherit; padding: .7rem; width: 100%; }
   </style>
 </head>
 <body>
@@ -52,8 +54,32 @@
         <h3>Aguardando</h3>
         <ul id="awaitingPlayers"></ul>
       </section>
+      <section id="scoringSection" hidden>
+        <h3>Apuração da rodada</h3>
+        <p id="scoringMessage" role="status"></p>
+        <form id="scoringForm" hidden>
+          <label for="artistWinner">Quem acertou o cantor?</label>
+          <select id="artistWinner"></select>
+          <label for="titleWinner">Quem acertou o título?</label>
+          <select id="titleWinner"></select>
+          <button id="submitScore" type="submit">Confirmar pontuação</button>
+        </form>
+        <div id="roundResult" hidden></div>
+      </section>
+    </section>
+    <section id="lastRoundSummary" hidden>
+      <h2>Resultado da última rodada</h2>
+      <p id="lastRoundText"></p>
+    </section>
+    <section id="finalResults" hidden>
+      <h2>Partida concluída</h2>
+      <p id="finalWinners" role="status"></p>
     </section>
     <p class="hint">A sala atualiza automaticamente para todos os jogadores.</p>
+    <section id="scoreboardSection" hidden>
+      <h2>Placar</h2>
+      <ol id="scoreboard"></ol>
+    </section>
     <h2>Jogadores</h2>
     <ul id="players"></ul>
   </section>
@@ -71,6 +97,7 @@ let playbackRequestPending = false;
 let playbackIsPlaying = null;
 let roundActionPending = false;
 let playerActionPending = false;
+let scoreActionPending = false;
 
 function renderPlayerNames(elementId, playerIds, emptyMessage) {
   const list = $(elementId);
@@ -90,6 +117,46 @@ function renderPlayerNames(elementId, playerIds, emptyMessage) {
     item.textContent = name;
     list.append(item);
   }
+}
+
+function populateWinnerSelect(elementId, players, leaderId) {
+  const select = $(elementId);
+  const previousValue = select.value;
+  select.replaceChildren();
+  const nobody = document.createElement("option");
+  nobody.value = "";
+  nobody.textContent = "Ninguém";
+  select.append(nobody);
+  for (const player of players) {
+    if (player.id === leaderId) continue;
+    const option = document.createElement("option");
+    option.value = player.id;
+    option.textContent = player.name;
+    select.append(option);
+  }
+  if ([...select.options].some(option => option.value === previousValue)) {
+    select.value = previousValue;
+  }
+}
+
+function playerName(players, playerId) {
+  return players.find(player => player.id === playerId)?.name || "Ninguém";
+}
+
+async function readApiResponse(response, fallbackMessage) {
+  const body = await response.text();
+  let result;
+  try {
+    result = body ? JSON.parse(body) : {};
+  } catch {
+    if (!response.ok) throw new Error(body || fallbackMessage);
+    throw new Error("O servidor retornou uma resposta inválida.");
+  }
+  if (!response.ok) {
+    const detail = result && typeof result === "object" ? result.detail : null;
+    throw new Error(detail || fallbackMessage);
+  }
+  return result;
 }
 
 function stopPlaybackPolling() {
@@ -116,8 +183,39 @@ function render(state) {
   $("players").replaceChildren();
   for (const player of state.players) {
     const item = document.createElement("li");
-    item.textContent = `${player.name}${player.connected ? " — conectado" : " — desconectado"}`;
+    item.textContent = `${player.name} — ${player.score} ponto(s) — ${player.connected ? "conectado" : "desconectado"}`;
     $("players").append(item);
+  }
+  $("scoreboardSection").hidden =
+    state.phase !== "playing" && state.phase !== "finished";
+  $("scoreboard").replaceChildren();
+  const rankedPlayers = [...state.players].sort((first, second) =>
+    second.score - first.score || first.name.localeCompare(second.name, "pt-BR")
+  );
+  for (const player of rankedPlayers) {
+    const item = document.createElement("li");
+    item.textContent = `${player.name}: ${player.score} ponto(s)`;
+    $("scoreboard").append(item);
+  }
+  const lastResult = state.last_round_result;
+  $("lastRoundSummary").hidden = !lastResult;
+  if (lastResult) {
+    const pointsText = Object.entries(lastResult.points_by_player)
+      .map(([id, points]) => `${playerName(state.players, id)}: +${points}`)
+      .join("; ");
+    $("lastRoundText").textContent =
+      `Cantor: ${playerName(state.players, lastResult.artist_player_id)}. `
+      + `Título: ${playerName(state.players, lastResult.title_player_id)}. `
+      + `Pontos: ${pointsText || "nenhum"}.`;
+  }
+  $("finalResults").hidden = state.phase !== "finished";
+  if (state.phase === "finished") {
+    const winners = (state.winner_ids || [])
+      .map(id => playerName(state.players, id))
+      .join(", ");
+    $("finalWinners").textContent = winners
+      ? `Vencedor(es): ${winners}.`
+      : "A partida terminou sem vencedores.";
   }
   const currentPlayer = state.players.find(player => player.id === playerId);
   if (!currentPlayer) {
@@ -154,6 +252,30 @@ function render(state) {
         : !state.spotify_device_selected
           ? "Selecione o dispositivo Spotify no painel do notebook."
           : `Você é o líder desta rodada. Estado: ${state.round_status}.`;
+    const roundResult = state.round_result;
+    const scoringAvailable = state.round_status === "finished";
+    $("scoringSection").hidden = !scoringAvailable;
+    $("scoringForm").hidden = !scoringAvailable || !isLeader || Boolean(roundResult);
+    $("submitScore").disabled = scoreActionPending;
+    if (scoringAvailable && !roundResult) {
+      $("scoringMessage").textContent = isLeader
+        ? "Selecione quem acertou cada resposta. Os campos podem ficar como “Ninguém”."
+        : "Aguardando o líder apurar os pontos.";
+    }
+    $("roundResult").hidden = !roundResult;
+    if (roundResult) {
+      const pointsText = Object.entries(roundResult.points_by_player)
+        .map(([id, points]) => `${playerName(state.players, id)}: +${points}`)
+        .join("; ");
+      $("scoringMessage").textContent = "Pontuação confirmada.";
+      $("roundResult").textContent =
+        `Cantor: ${playerName(state.players, roundResult.artist_player_id)}. `
+        + `Título: ${playerName(state.players, roundResult.title_player_id)}. `
+        + `Pontos da rodada: ${pointsText || "nenhum"}.`;
+    } else if (isLeader) {
+      populateWinnerSelect("artistWinner", state.players, state.current_leader_id);
+      populateWinnerSelect("titleWinner", state.players, state.current_leader_id);
+    }
     const shouldPollPlayback = isLeader
       && state.round_status === "playing"
       && state.spotify_authorized
@@ -202,8 +324,10 @@ async function refreshPlaybackStatus(songId) {
     const response = await fetch(
       `/api/players/${encodeURIComponent(playerId)}/round/playback`
     );
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.detail || "Não foi possível consultar a reprodução.");
+    const result = await readApiResponse(
+      response,
+      "Não foi possível consultar a reprodução."
+    );
     if (
       !latestState
       || latestState.current_song_id !== songId
@@ -237,8 +361,10 @@ async function loadLeaderTrack(songId) {
     const response = await fetch(
       `/api/players/${encodeURIComponent(playerId)}/current-song`
     );
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.detail || "Não foi possível carregar a faixa.");
+    const result = await readApiResponse(
+      response,
+      "Não foi possível carregar a faixa."
+    );
     if (loadedSongId !== songId) return;
     $("leaderTrack").textContent = `${result.title} — ${result.artist}`;
   } catch (error) {
@@ -256,8 +382,10 @@ async function roundAction(action) {
       `/api/players/${encodeURIComponent(playerId)}/round/${action}`,
       { method: "POST" }
     );
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.detail || "Não foi possível controlar a rodada.");
+    const result = await readApiResponse(
+      response,
+      "Não foi possível controlar a rodada."
+    );
     render(result);
   } catch (error) {
     $("message").textContent = error.message;
@@ -277,8 +405,10 @@ async function playerRoundAction(action) {
       `/api/players/${encodeURIComponent(playerId)}/round/${action}`,
       { method: "POST" }
     );
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.detail || "Não foi possível atualizar sua ação.");
+    const result = await readApiResponse(
+      response,
+      "Não foi possível atualizar sua ação."
+    );
     render(result);
   } catch (error) {
     $("message").textContent = error.message;
@@ -322,8 +452,10 @@ async function restoreAndConnect() {
       $("message").textContent = "Esta sala foi reiniciada. Entre novamente.";
       return;
     }
-    if (!response.ok) throw new Error("Não foi possível validar sua sessão.");
-    const player = await response.json();
+    const player = await readApiResponse(
+      response,
+      "Não foi possível validar sua sessão."
+    );
     $("welcome").textContent = `Você entrou como ${player.name}.`;
     connect();
   } catch (error) {
@@ -342,8 +474,7 @@ $("joinForm").addEventListener("submit", async event => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name: $("name").value })
     });
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.detail || "Não foi possível entrar.");
+    const result = await readApiResponse(response, "Não foi possível entrar.");
     playerId = result.id;
     localStorage.setItem("qualemusica.playerId", playerId);
     $("welcome").textContent = `Você entrou como ${result.name}.`;
@@ -365,8 +496,7 @@ $("songForm").addEventListener("submit", async event => {
         body: JSON.stringify({ link: $("songLink").value })
       }
     );
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.detail || "Não foi possível enviar.");
+    await readApiResponse(response, "Não foi possível enviar.");
     $("songLink").value = "";
     $("songLink").focus();
   } catch (error) {
@@ -378,6 +508,36 @@ $("startRound").addEventListener("click", () => roundAction("start"));
 $("finishRound").addEventListener("click", () => roundAction("finish"));
 $("guessButton").addEventListener("click", () => playerRoundAction("guess"));
 $("withdrawButton").addEventListener("click", () => playerRoundAction("withdraw"));
+$("scoringForm").addEventListener("submit", async event => {
+  event.preventDefault();
+  if (scoreActionPending) return;
+  $("message").textContent = "";
+  scoreActionPending = true;
+  if (latestState) render(latestState);
+  try {
+    const response = await fetch(
+      `/api/players/${encodeURIComponent(playerId)}/round/score`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          artist_player_id: $("artistWinner").value || null,
+          title_player_id: $("titleWinner").value || null
+        })
+      }
+    );
+    const result = await readApiResponse(
+      response,
+      "Não foi possível confirmar os pontos."
+    );
+    render(result);
+  } catch (error) {
+    $("message").textContent = error.message;
+  } finally {
+    scoreActionPending = false;
+    if (latestState) render(latestState);
+  }
+});
 
 if (playerId) restoreAndConnect();
 </script>

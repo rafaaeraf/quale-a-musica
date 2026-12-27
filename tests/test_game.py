@@ -220,6 +220,100 @@ class GameLobbyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             lobby.withdraw_from_round(non_leader)
 
+    def test_scoring_points_can_be_configured_before_the_first_submission(self):
+        lobby = GameLobby()
+
+        lobby.set_scoring_points(2, 4, 7)
+
+        self.assertEqual(
+            (lobby.points_artist, lobby.points_title, lobby.points_both),
+            (2, 4, 7),
+        )
+        self.assertEqual(
+            (GameLobby().points_artist, GameLobby().points_title, GameLobby().points_both),
+            (1, 1, 3),
+        )
+
+    def test_score_round_awards_distinct_winners_and_prevents_duplicate_scoring(self):
+        lobby, leader_id, eligible_ids = self._finished_scoring_round()
+
+        result = lobby.score_round(leader_id, eligible_ids[0], eligible_ids[1])
+
+        self.assertEqual(result.points_by_player, {
+            eligible_ids[0]: 1,
+            eligible_ids[1]: 1,
+        })
+        self.assertEqual(lobby.players[eligible_ids[0]].score, 1)
+        self.assertEqual(lobby.players[eligible_ids[1]].score, 1)
+        with self.assertRaises(ValueError):
+            lobby.score_round(leader_id, eligible_ids[0], eligible_ids[1])
+        self.assertEqual(lobby.players[eligible_ids[0]].score, 1)
+
+    def test_same_player_gets_configured_combined_points_not_individual_sum(self):
+        lobby, leader_id, eligible_ids = self._finished_scoring_round()
+        lobby.points_artist = 2
+        lobby.points_title = 4
+        lobby.points_both = 7
+
+        result = lobby.score_round(leader_id, eligible_ids[0], eligible_ids[0])
+
+        self.assertEqual(result.points_by_player, {eligible_ids[0]: 7})
+        self.assertEqual(lobby.players[eligible_ids[0]].score, 7)
+
+    def test_score_round_rejects_leader_and_unknown_player_but_accepts_nobody(self):
+        lobby, leader_id, eligible_ids = self._finished_scoring_round()
+
+        with self.assertRaises(ValueError):
+            lobby.score_round(leader_id, leader_id, eligible_ids[0])
+        with self.assertRaises(ValueError):
+            lobby.score_round(leader_id, "missing-player", None)
+        result = lobby.score_round(leader_id, None, None)
+
+        self.assertEqual(result.points_by_player, {})
+        self.assertTrue(all(player.score == 0 for player in lobby.players.values()))
+
+    def test_scoring_advances_to_next_leader_and_finishes_with_tied_winners(self):
+        lobby, leader_id, _ = self._finished_scoring_round()
+        next_leader_id = lobby.playlist[1].player_id
+
+        with self.assertRaises(ValueError):
+            lobby.advance_after_scoring()
+        lobby.score_round(leader_id, None, None)
+        lobby.advance_after_scoring()
+
+        next_state = lobby.snapshot(set())
+        self.assertEqual(next_state["phase"], "playing")
+        self.assertEqual(next_state["round_number"], 2)
+        self.assertEqual(next_state["round_status"], "waiting")
+        self.assertEqual(next_state["current_leader_id"], next_leader_id)
+        self.assertIsNotNone(next_state["last_round_result"])
+
+        while lobby.current_submission is not None:
+            current_leader_id = lobby.current_submission.player_id
+            lobby.finish_round(current_leader_id)
+            lobby.score_round(current_leader_id, None, None)
+            lobby.advance_after_scoring()
+
+        final_state = lobby.snapshot(set())
+        self.assertEqual(final_state["phase"], "finished")
+        self.assertEqual(final_state["round_number"], 3)
+        self.assertEqual(final_state["total_rounds"], 3)
+        self.assertEqual(
+            set(final_state["winner_ids"]),
+            set(lobby.players),
+        )
+
+    def _finished_scoring_round(self):
+        lobby = GameLobby(songs_per_player=1)
+        players = [lobby.add_player(name) for name in ("Rafa", "Bia", "Kai")]
+        for player in players:
+            lobby.submit_song(player.id, "spotify:track:" + TRACK_ID)
+        with patch("quale_a_musica.game.random.shuffle", side_effect=lambda items: None):
+            leader_id = lobby.start_game().player_id
+        lobby.finish_round(leader_id)
+        eligible_ids = [player.id for player in players if player.id != leader_id]
+        return lobby, leader_id, eligible_ids
+
 
 if __name__ == "__main__":
     unittest.main()

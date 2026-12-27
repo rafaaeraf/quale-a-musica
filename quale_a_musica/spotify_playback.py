@@ -143,7 +143,16 @@ class SpotifyPlayback:
         try:
             with urlopen(request, timeout=15) as response:
                 response_body = response.read()
-                return json.loads(response_body) if response_body else None
+                if not response_body:
+                    return None
+                try:
+                    return json.loads(response_body)
+                except (json.JSONDecodeError, UnicodeDecodeError) as error:
+                    raise RuntimeError(
+                        "O Spotify retornou uma resposta inválida (HTTP {}).".format(
+                            response.status
+                        )
+                    ) from error
         except HTTPError as error:
             details = error.read().decode("utf-8", errors="replace")
             if error.code == 401:

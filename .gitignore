@@ -5,3 +5,4 @@ venv/
 .env
 *.egg-info/
 .spotify_client_id
+quale_a_musica.log

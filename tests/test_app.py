@@ -1,5 +1,8 @@
+import asyncio
 import logging
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
@@ -7,9 +10,14 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
 
 import quale_a_musica.app as app_module
-from quale_a_musica.app import ConnectionManager, OAuthCallbackAccessLogFilter
+from quale_a_musica.app import (
+    ConnectionManager,
+    OAuthCallbackAccessLogFilter,
+    server_log_config,
+)
 from quale_a_musica.game import GameLobby
 from quale_a_musica.spotify_playback import SpotifyPlayback
 
@@ -28,6 +36,8 @@ class GameApiTests(unittest.TestCase):
     def test_serves_notebook_and_player_pages(self):
         host_page = self.client.get("/")
         self.assertEqual(host_page.status_code, 200)
+        self.assertIn('target="_blank" rel="noopener noreferrer"', host_page.text)
+        self.assertIn('id="pointsArtist"', host_page.text)
         self.assertIn("spotifyClientId", host_page.text)
         self.assertIn('String(device.type || "").toLowerCase()', host_page.text)
         self.assertIn('$("saveSpotifyDevice").disabled = true;', host_page.text)
@@ -38,6 +48,10 @@ class GameApiTests(unittest.TestCase):
         self.assertIn('$("finishRound").disabled = roundActionPending', player_page.text)
         self.assertIn('id="guessQueue"', player_page.text)
         self.assertIn('id="withdrawButton"', player_page.text)
+        self.assertIn('id="scoringForm"', player_page.text)
+        self.assertIn('id="scoreboard"', player_page.text)
+        self.assertIn('id="lastRoundSummary"', player_page.text)
+        self.assertIn('id="finalResults"', player_page.text)
         self.assertEqual(self.client.get("/health").json(), {"status": "ok"})
         self.assertEqual(self.client.get("/favicon.ico").status_code, 204)
 
@@ -67,18 +81,68 @@ class GameApiTests(unittest.TestCase):
                 patch.object(app_module.uvicorn, "Config") as config,
                 patch.object(app_module.uvicorn, "Server") as server,
                 patch("builtins.print"),
+                patch.object(logging.getLogger("uvicorn.error"), "warning") as warning,
             ):
                 app_module.main()
 
             server.assert_called_once_with(config.return_value)
+            warning.assert_called_once()
             self.assertTrue(
                 any(
                     isinstance(item, OAuthCallbackAccessLogFilter)
                     for item in access_logger.filters
                 )
             )
+            self.assertEqual(
+                config.call_args.kwargs["log_config"]["handlers"]["file"]["filename"],
+                str(Path.cwd() / app_module.LOG_FILE_NAME),
+            )
         finally:
             access_logger.filters[:] = original_filters
+
+    def test_server_log_configuration_uses_only_a_file_handler(self):
+        config = server_log_config(Path("session.log"))
+
+        self.assertEqual(config["handlers"]["file"]["class"], "logging.FileHandler")
+        self.assertEqual(config["handlers"]["file"]["filename"], "session.log")
+        self.assertEqual(config["root"]["handlers"], ["file"])
+        self.assertEqual(config["loggers"]["uvicorn.access"]["handlers"], ["file"])
+
+    def test_broadcast_removes_disconnected_socket_and_continues(self):
+        disconnected_socket = AsyncMock()
+        disconnected_socket.send_json.side_effect = WebSocketDisconnect(code=1006)
+        connected_socket = AsyncMock()
+        app_module.connections.connections = {
+            disconnected_socket: None,
+            connected_socket: None,
+        }
+
+        asyncio.run(app_module.connections.broadcast())
+
+        self.assertNotIn(disconnected_socket, app_module.connections.connections)
+        connected_socket.send_json.assert_awaited_once()
+
+    def test_uvicorn_writes_logs_to_file_without_console_output(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log_path = Path(directory) / "server.log"
+            script = (
+                "import logging; import sys; import uvicorn; "
+                "from pathlib import Path; "
+                "from quale_a_musica.app import app, server_log_config; "
+                "uvicorn.Config(app, log_config=server_log_config(Path(sys.argv[1]))); "
+                "logging.getLogger('uvicorn.access').info('request logged')"
+            )
+            result = subprocess.run(
+                [sys.executable, "-c", script, str(log_path)],
+                cwd=Path(__file__).resolve().parents[1],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+
+            self.assertEqual(result.stdout, "")
+            self.assertEqual(result.stderr, "")
+            self.assertIn("request logged", log_path.read_text(encoding="utf-8"))
 
     def test_player_join_and_duplicate_name_rejection(self):
         first = self.client.post("/api/players", json={"name": "Rafa"})
@@ -101,11 +165,32 @@ class GameApiTests(unittest.TestCase):
     def test_host_can_change_song_count(self):
         response = self.client.put(
             "/api/settings",
-            json={"songs_per_player": 7},
+            json={
+                "songs_per_player": 7,
+                "points_artist": 2,
+                "points_title": 4,
+                "points_both": 7,
+            },
         )
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["songs_per_player"], 7)
+        self.assertEqual(
+            (
+                response.json()["points_artist"],
+                response.json()["points_title"],
+                response.json()["points_both"],
+            ),
+            (2, 4, 7),
+        )
+
+    def test_host_settings_reject_negative_scoring_points(self):
+        response = self.client.put(
+            "/api/settings",
+            json={"songs_per_player": 5, "points_artist": -1},
+        )
+
+        self.assertEqual(response.status_code, 422)
 
     def test_remote_player_cannot_change_host_settings(self):
         remote_client = TestClient(
@@ -421,6 +506,73 @@ class GameApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["round_status"], "finished")
         pause.assert_not_called()
+
+    def test_scoring_advances_to_next_leader_and_finishes_after_last_song(self):
+        leader_id = self._start_one_song_game()
+        other_player_id = next(
+            player_id for player_id in self.player_ids if player_id != leader_id
+        )
+        request = {
+            "artist_player_id": other_player_id,
+            "title_player_id": other_player_id,
+        }
+        not_finished = self.client.post(
+            "/api/players/{}/round/score".format(leader_id),
+            json=request,
+        )
+        unauthorized = self.client.post(
+            "/api/players/{}/round/score".format(other_player_id),
+            json=request,
+        )
+        self.client.post("/api/players/{}/round/finish".format(leader_id))
+        leader_as_winner = self.client.post(
+            "/api/players/{}/round/score".format(leader_id),
+            json={"artist_player_id": leader_id, "title_player_id": None},
+        )
+        scored = self.client.post(
+            "/api/players/{}/round/score".format(leader_id),
+            json=request,
+        )
+        duplicate = self.client.post(
+            "/api/players/{}/round/score".format(leader_id),
+            json=request,
+        )
+
+        self.assertEqual(not_finished.status_code, 409)
+        self.assertEqual(unauthorized.status_code, 403)
+        self.assertEqual(leader_as_winner.status_code, 409)
+        self.assertEqual(scored.status_code, 200)
+        self.assertEqual(
+            scored.json()["last_round_result"]["points_by_player"],
+            {other_player_id: 3},
+        )
+        self.assertEqual(scored.json()["phase"], "playing")
+        self.assertEqual(scored.json()["round_number"], 2)
+        self.assertEqual(scored.json()["round_status"], "waiting")
+        self.assertEqual(scored.json()["current_leader_id"], other_player_id)
+        self.assertEqual(
+            next(
+                player["score"]
+                for player in scored.json()["players"]
+                if player["id"] == other_player_id
+            ),
+            3,
+        )
+        self.assertEqual(duplicate.status_code, 403)
+        self.assertEqual(
+            self.client.post(
+                "/api/players/{}/round/finish".format(other_player_id)
+            ).status_code,
+            200,
+        )
+        final_response = self.client.post(
+            "/api/players/{}/round/score".format(other_player_id),
+            json={"artist_player_id": None, "title_player_id": None},
+        )
+        self.assertEqual(final_response.status_code, 200)
+        self.assertEqual(final_response.json()["phase"], "finished")
+        self.assertEqual(final_response.json()["current_leader_id"], None)
+        self.assertEqual(final_response.json()["winner_ids"], [other_player_id])
 
     def test_finishing_active_round_pauses_spotify(self):
         leader_id = self._start_one_song_game()

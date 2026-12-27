@@ -6,6 +6,9 @@ from .spotify import extract_track_uri
 
 
 DEFAULT_SONGS_PER_PLAYER = 5
+DEFAULT_POINTS_ARTIST = 1
+DEFAULT_POINTS_TITLE = 1
+DEFAULT_POINTS_BOTH = 3
 MAX_PLAYER_NAME_LENGTH = 32
 
 
@@ -21,6 +24,7 @@ class Player:
     id: str
     name: str
     songs: list[SongSubmission] = field(default_factory=list)
+    score: int = 0
 
     @property
     def songs_submitted(self) -> int:
@@ -28,14 +32,28 @@ class Player:
 
 
 @dataclass(slots=True)
+class RoundResult:
+    song_id: str
+    artist_player_id: str | None
+    title_player_id: str | None
+    points_by_player: dict[str, int]
+
+
+@dataclass(slots=True)
 class GameLobby:
     songs_per_player: int = DEFAULT_SONGS_PER_PLAYER
+    points_artist: int = DEFAULT_POINTS_ARTIST
+    points_title: int = DEFAULT_POINTS_TITLE
+    points_both: int = DEFAULT_POINTS_BOTH
     players: dict[str, Player] = field(default_factory=dict)
     phase: str = "collecting"
     playlist: list[SongSubmission] = field(default_factory=list)
+    round_index: int = 0
     round_status: str = "waiting"
     guess_queue: list[str] = field(default_factory=list)
     withdrawn_player_ids: list[str] = field(default_factory=list)
+    round_results: dict[str, RoundResult] = field(default_factory=dict)
+    last_round_result: RoundResult | None = None
 
     def add_player(self, name: str) -> Player:
         if self.phase != "collecting":
@@ -66,6 +84,26 @@ class GameLobby:
         if isinstance(amount, bool) or not isinstance(amount, int) or amount < 1:
             raise ValueError("A quantidade de músicas deve ser um inteiro positivo.")
         self.songs_per_player = amount
+
+    def set_scoring_points(
+        self,
+        points_artist: int,
+        points_title: int,
+        points_both: int,
+    ) -> None:
+        if self.phase != "collecting":
+            raise ValueError("A pontuação não pode ser alterada depois do início.")
+        if any(player.songs for player in self.players.values()):
+            raise ValueError("A pontuação não pode mudar depois do primeiro envio.")
+        values = (points_artist, points_title, points_both)
+        if any(
+            isinstance(value, bool) or not isinstance(value, int) or value < 0
+            for value in values
+        ):
+            raise ValueError("Os pontos devem ser inteiros não negativos.")
+        self.points_artist = points_artist
+        self.points_title = points_title
+        self.points_both = points_both
 
     def submit_song(self, player_id: str, link: str) -> SongSubmission:
         if self.phase != "collecting":
@@ -110,15 +148,17 @@ class GameLobby:
             for submission in player.songs
         ]
         random.shuffle(self.playlist)
+        self.round_index = 0
+        self.last_round_result = None
         self.phase = "playing"
         self.round_status = "waiting"
-        return self.playlist[0]
+        return self.playlist[self.round_index]
 
     @property
     def current_submission(self) -> SongSubmission | None:
-        if self.phase != "playing" or not self.playlist:
+        if self.phase != "playing" or self.round_index >= len(self.playlist):
             return None
-        return self.playlist[0]
+        return self.playlist[self.round_index]
 
     def start_round(self, player_id: str) -> SongSubmission:
         submission = self.current_submission
@@ -143,6 +183,73 @@ class GameLobby:
         if self.round_status not in ("waiting", "playing"):
             raise ValueError("Esta rodada já foi encerrada.")
         self.round_status = "finished"
+
+    def score_round(
+        self,
+        leader_id: str,
+        artist_player_id: str | None,
+        title_player_id: str | None,
+    ) -> RoundResult:
+        submission = self.current_submission
+        if submission is None:
+            raise ValueError("Não há uma rodada ativa.")
+        if submission.player_id != leader_id:
+            raise ValueError("Somente o líder desta rodada pode apurar os pontos.")
+        if self.round_status != "finished":
+            raise ValueError("Encerre a rodada antes de apurar os pontos.")
+        if submission.id in self.round_results:
+            raise ValueError("Esta rodada já foi apurada.")
+
+        for player_id in (artist_player_id, title_player_id):
+            if player_id is None:
+                continue
+            if player_id not in self.players:
+                raise ValueError("O jogador selecionado não existe.")
+            if player_id == leader_id:
+                raise ValueError("O líder não pode receber pontos nesta rodada.")
+
+        points_by_player: dict[str, int] = {}
+        if artist_player_id is not None and artist_player_id == title_player_id:
+            points_by_player[artist_player_id] = self.points_both
+        else:
+            if artist_player_id is not None:
+                points_by_player[artist_player_id] = self.points_artist
+            if title_player_id is not None:
+                points_by_player[title_player_id] = (
+                    points_by_player.get(title_player_id, 0) + self.points_title
+                )
+
+        for player_id, points in points_by_player.items():
+            self.players[player_id].score += points
+
+        result = RoundResult(
+            song_id=submission.id,
+            artist_player_id=artist_player_id,
+            title_player_id=title_player_id,
+            points_by_player=points_by_player,
+        )
+        self.round_results[submission.id] = result
+        return result
+
+    def advance_after_scoring(self) -> None:
+        submission = self.current_submission
+        if submission is None:
+            raise ValueError("Não há uma rodada ativa para avançar.")
+        if self.round_status != "finished":
+            raise ValueError("Encerre a rodada antes de avançar.")
+        result = self.round_results.get(submission.id)
+        if result is None:
+            raise ValueError("Apure os pontos antes de avançar.")
+
+        self.last_round_result = result
+        self.round_index += 1
+        self.guess_queue.clear()
+        self.withdrawn_player_ids.clear()
+        if self.round_index == len(self.playlist):
+            self.phase = "finished"
+            self.round_status = "finished"
+        else:
+            self.round_status = "waiting"
 
     def register_guess(self, player_id: str) -> None:
         self._validate_guess_action(player_id)
@@ -176,18 +283,54 @@ class GameLobby:
             if current_submission is not None
             else None
         )
+        current_result = (
+            self.round_results.get(current_submission.id)
+            if current_submission is not None
+            else None
+        )
+        winner_ids = []
+        if self.phase == "finished" and self.players:
+            highest_score = max(player.score for player in self.players.values())
+            winner_ids = [
+                player.id
+                for player in self.players.values()
+                if player.score == highest_score
+            ]
+
+        def serialize_result(result: RoundResult | None) -> dict | None:
+            if result is None:
+                return None
+            return {
+                "song_id": result.song_id,
+                "artist_player_id": result.artist_player_id,
+                "title_player_id": result.title_player_id,
+                "points_by_player": dict(result.points_by_player),
+            }
+
         guessed_player_ids = set(self.guess_queue)
         withdrawn_player_ids = set(self.withdrawn_player_ids)
         return {
             "phase": self.phase,
             "round_status": self.round_status,
-            "round_number": 1 if current_submission is not None else None,
-            "total_rounds": len(self.playlist) if self.phase == "playing" else None,
+            "round_number": (
+                self.round_index + 1
+                if current_submission is not None
+                else self.round_index if self.phase == "finished" else None
+            ),
+            "total_rounds": (
+                len(self.playlist)
+                if self.phase in ("playing", "finished")
+                else None
+            ),
             "current_song_id": current_submission.id if current_submission is not None else None,
             "songs_per_player": self.songs_per_player,
+            "points_artist": self.points_artist,
+            "points_title": self.points_title,
+            "points_both": self.points_both,
             "can_start": self.can_start,
             "settings_locked": any(player.songs for player in self.players.values()),
             "current_leader_id": current_leader_id,
+            "winner_ids": winner_ids,
             "guess_queue": list(self.guess_queue),
             "withdrawn_player_ids": list(self.withdrawn_player_ids),
             "awaiting_guess_ids": [
@@ -197,11 +340,14 @@ class GameLobby:
                 and player_id not in guessed_player_ids
                 and player_id not in withdrawn_player_ids
             ],
+            "round_result": serialize_result(current_result),
+            "last_round_result": serialize_result(self.last_round_result),
             "players": [
                 {
                     "id": player.id,
                     "name": player.name,
                     "songs_submitted": player.songs_submitted,
+                    "score": player.score,
                     "connected": player.id in connected_player_ids,
                 }
                 for player in self.players.values()

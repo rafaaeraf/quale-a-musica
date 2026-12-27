@@ -12,6 +12,7 @@
     button { cursor: pointer; }
     .settings-row { display: flex; gap: .5rem; }
     #songsPerPlayer { width: 7rem; }
+    .points-input { width: 5rem; }
     #spotifyDevice { min-width: 16rem; }
     #spotifyClientId { width: min(100%, 28rem); }
     #players { padding-left: 1.25rem; }
@@ -33,7 +34,7 @@
       aos celulares.</p>
     <p id="spotifyStatus" role="status">Verificando conexão...</p>
     <p>
-      <a href="/spotify/connect">Conectar Spotify neste notebook</a>
+      <a href="/spotify/connect" target="_blank" rel="noopener noreferrer">Conectar Spotify neste notebook</a>
     </p>
     <label for="spotifyDevice">Dispositivo Spotify para tocar</label>
     <div class="settings-row">
@@ -49,8 +50,19 @@
   <label for="songsPerPlayer">Músicas por jogador</label>
   <div class="settings-row">
     <input id="songsPerPlayer" type="number" min="1" value="5">
-    <button id="saveSettings">Salvar quantidade</button>
+    <button id="saveSettings">Salvar configurações</button>
   </div>
+  <fieldset>
+    <legend>Pontuação por rodada</legend>
+    <label for="pointsArtist">Acerto do cantor</label>
+    <input id="pointsArtist" class="points-input" type="number" min="0" step="1" value="1">
+    <label for="pointsTitle">Acerto do título</label>
+    <input id="pointsTitle" class="points-input" type="number" min="0" step="1" value="1">
+    <label for="pointsBoth">Mesma pessoa acerta cantor e título</label>
+    <input id="pointsBoth" class="points-input" type="number" min="0" step="1" value="3">
+    <p class="hint">Quando uma pessoa acerta ambos, recebe este total em vez
+      da soma dos pontos individuais.</p>
+  </fieldset>
   <p id="message" role="status"></p>
   <p id="settingsHint" class="hint"></p>
   <button id="startGame" disabled>Iniciar partida</button>
@@ -68,24 +80,36 @@ let renderedQrUrl;
 
 function render(state) {
   $("songsPerPlayer").value = state.songs_per_player;
+  $("pointsArtist").value = state.points_artist;
+  $("pointsTitle").value = state.points_title;
+  $("pointsBoth").value = state.points_both;
   $("saveSettings").disabled = state.settings_locked || state.phase !== "collecting";
   $("settingsHint").textContent = state.settings_locked
-    ? "A quantidade foi bloqueada após o primeiro envio de música."
+    ? "As configurações foram bloqueadas após o primeiro envio de música."
     : "";
   $("startGame").disabled = !state.can_start;
   $("startGame").hidden = state.phase !== "collecting";
-  $("gameStatus").hidden = state.phase !== "playing";
+  $("gameStatus").hidden =
+    state.phase !== "playing" && state.phase !== "finished";
   if (state.phase === "playing") {
     const leader = state.players.find(player => player.id === state.current_leader_id);
     $("gameStatus").textContent = leader
       ? `Rodada ${state.round_number}/${state.total_rounds}. Líder: ${leader.name}. Estado: ${state.round_status}.`
       : "Partida iniciada.";
+  } else if (state.phase === "finished") {
+    const winners = (state.winner_ids || [])
+      .map(id => state.players.find(player => player.id === id)?.name)
+      .filter(name => name)
+      .join(", ");
+    $("gameStatus").textContent = winners
+      ? `Partida concluída. Vencedor(es): ${winners}.`
+      : "Partida concluída.";
   }
   $("playerCount").textContent = state.players.length;
   $("players").replaceChildren();
   for (const player of state.players) {
     const item = document.createElement("li");
-    item.textContent = `${player.name} — ${player.songs_submitted}/${state.songs_per_player} músicas — ${player.connected ? "conectado" : "desconectado"}`;
+    item.textContent = `${player.name} — ${player.songs_submitted}/${state.songs_per_player} músicas — ${player.score} ponto(s) — ${player.connected ? "conectado" : "desconectado"}`;
     $("players").append(item);
   }
   $("phoneUrls").replaceChildren();
@@ -221,7 +245,12 @@ $("saveSettings").addEventListener("click", async () => {
     const response = await fetch("/api/settings", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ songs_per_player: Number($("songsPerPlayer").value) })
+      body: JSON.stringify({
+        songs_per_player: Number($("songsPerPlayer").value),
+        points_artist: Number($("pointsArtist").value),
+        points_title: Number($("pointsTitle").value),
+        points_both: Number($("pointsBoth").value)
+      })
     });
     const result = await response.json();
     if (!response.ok) throw new Error(result.detail || "Não foi possível salvar.");

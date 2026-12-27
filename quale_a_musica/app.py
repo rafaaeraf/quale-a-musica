@@ -19,7 +19,43 @@ from .spotify_playback import SpotifyPlayback
 
 STATIC_DIR = Path(__file__).parent / "static"
 SPOTIFY_CLIENT_ID_PATH = Path(__file__).resolve().parent.parent / ".spotify_client_id"
+LOG_FILE_NAME = "quale_a_musica.log"
 PORT = 8000
+
+
+def server_log_config(log_path: Path) -> dict:
+    file_handler = {
+        "class": "logging.FileHandler",
+        "filename": str(log_path),
+        "mode": "a",
+        "encoding": "utf-8",
+        "formatter": "default",
+        "level": "INFO",
+    }
+    return {
+        "version": 1,
+        "disable_existing_loggers": False,
+        "formatters": {
+            "default": {
+                "format": "%(asctime)s %(levelname)s %(name)s: %(message)s",
+            },
+        },
+        "handlers": {"file": file_handler},
+        "root": {"handlers": ["file"], "level": "INFO"},
+        "loggers": {
+            "uvicorn": {"handlers": ["file"], "level": "INFO", "propagate": False},
+            "uvicorn.error": {
+                "handlers": ["file"],
+                "level": "INFO",
+                "propagate": False,
+            },
+            "uvicorn.access": {
+                "handlers": ["file"],
+                "level": "INFO",
+                "propagate": False,
+            },
+        },
+    }
 
 
 def load_saved_spotify_client_id() -> str:
@@ -42,10 +78,18 @@ class JoinRequest(BaseModel):
 
 class SettingsRequest(BaseModel):
     songs_per_player: StrictInt = Field(ge=1)
+    points_artist: StrictInt | None = Field(default=None, ge=0)
+    points_title: StrictInt | None = Field(default=None, ge=0)
+    points_both: StrictInt | None = Field(default=None, ge=0)
 
 
 class SongRequest(BaseModel):
     link: str = Field(min_length=1, max_length=512)
+
+
+class RoundScoreRequest(BaseModel):
+    artist_player_id: str | None
+    title_player_id: str | None
 
 
 class SpotifyDeviceRequest(BaseModel):
@@ -90,7 +134,10 @@ class ConnectionManager:
     async def broadcast(self) -> None:
         snapshot = public_snapshot()
         for websocket in tuple(self.connections):
-            await websocket.send_json(snapshot)
+            try:
+                await websocket.send_json(snapshot)
+            except WebSocketDisconnect:
+                self.disconnect(websocket)
 
 
 connections = ConnectionManager()
@@ -363,6 +410,28 @@ async def update_settings(settings: SettingsRequest, request: Request) -> dict:
         )
     try:
         lobby.set_songs_per_player(settings.songs_per_player)
+        if any((
+            settings.points_artist is not None,
+            settings.points_title is not None,
+            settings.points_both is not None,
+        )):
+            lobby.set_scoring_points(
+                points_artist=(
+                    settings.points_artist
+                    if settings.points_artist is not None
+                    else lobby.points_artist
+                ),
+                points_title=(
+                    settings.points_title
+                    if settings.points_title is not None
+                    else lobby.points_title
+                ),
+                points_both=(
+                    settings.points_both
+                    if settings.points_both is not None
+                    else lobby.points_both
+                ),
+            )
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
     await connections.broadcast()
@@ -480,6 +549,27 @@ async def finish_round(player_id: str) -> dict:
     return public_snapshot()
 
 
+@app.post("/api/players/{player_id}/round/score")
+async def score_round(player_id: str, request: RoundScoreRequest) -> dict:
+    submission = lobby.current_submission
+    if submission is None or submission.player_id != player_id:
+        raise HTTPException(
+            status_code=403,
+            detail="Somente o líder desta rodada pode apurar os pontos.",
+        )
+    try:
+        lobby.score_round(
+            player_id,
+            request.artist_player_id,
+            request.title_player_id,
+        )
+        lobby.advance_after_scoring()
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    await connections.broadcast()
+    return public_snapshot()
+
+
 def validate_guessing_player(player_id: str) -> None:
     submission = lobby.current_submission
     if submission is None:
@@ -553,13 +643,21 @@ async def websocket_endpoint(
 
 
 def main() -> None:
+    addresses = local_ipv4_addresses()
     print("Painel do notebook: http://127.0.0.1:{}/".format(PORT))
-    for address in local_ipv4_addresses():
+    for address in addresses:
         print("Acesso para os celulares: http://{}:{}/play".format(address, PORT))
-    if not local_ipv4_addresses():
-        print("Nao detectei o IP da rede. Consulte ipconfig para encontra-lo.")
     print("Pressione Ctrl+C para encerrar.")
-    config = uvicorn.Config(app, host="0.0.0.0", port=PORT)
+    config = uvicorn.Config(
+        app,
+        host="0.0.0.0",
+        port=PORT,
+        log_config=server_log_config(Path.cwd() / LOG_FILE_NAME),
+    )
+    if not addresses:
+        logging.getLogger("uvicorn.error").warning(
+            "Nao detectei o IP da rede. Consulte ipconfig para encontra-lo."
+        )
     logging.getLogger("uvicorn.access").addFilter(OAuthCallbackAccessLogFilter())
     uvicorn.Server(config).run()
 

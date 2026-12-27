@@ -19,9 +19,16 @@ A primeira versão do servidor já oferece a tela de configuração no notebook,
 QR code para entrar, configuração da quantidade de músicas por jogador,
 entrada de jogadores e envio de links pelo celular, com progresso atualizado
 em tempo real. O notebook também conecta a conta Spotify e seleciona o
-dispositivo de computador que tocará a faixa. O líder da primeira rodada vê os
-dados da música no celular e pode iniciar/reiniciar ou encerrar a reprodução.
-Apuração de pontos e avanço para as rodadas seguintes ainda serão implementados.
+dispositivo de computador que tocará a faixa. O líder da rodada vê os dados da
+música no celular, controla a reprodução, acompanha a fila de palpites e apura
+quem acertou cantor e título. Depois da apuração, o jogo avança para a próxima
+faixa e, ao terminar a playlist, mostra os pontos e vencedores. O placar é
+compartilhado em tempo real.
+Antes do primeiro envio de música, o painel do notebook permite configurar os
+pontos para cantor, título e acerto de ambos pela mesma pessoa.
+O Spotify pode retornar respostas inválidas durante um comando de reprodução;
+essas falhas agora são apresentadas como erros do servidor, sem resposta HTTP
+500 inesperada para os jogadores.
 
 - [Plano de implementação](IMPLEMENTATION_PLAN.md)
 - [Instruções do POC Spotify](README_POC.md)
@@ -51,7 +58,9 @@ python -m venv .venv
 Abra `http://127.0.0.1:8000/` no notebook, salve o Client ID, conecte o Spotify
 e selecione o dispositivo de computador. Depois use o QR code para os celulares
 na mesma rede Wi-Fi. Permita o acesso do Python na rede privada pelo Windows
-Firewall, se solicitado.
+Firewall, se solicitado. Os logs do servidor são gravados em
+`quale_a_musica.log` na pasta atual de onde o comando foi executado; o terminal
+mostra apenas os endereços de acesso e a instrução para encerrar o servidor.
 
 Rode os testes com:
 
