@@ -20,12 +20,14 @@ organizador, somente o líder diferente em cada rodada.
 - O estado da partida precisa durar apenas enquanto o servidor estiver
   executando; recuperação após reinício e persistência em banco não são
   requisitos da primeira versão.
-- O POC existente continua como referência de reprodução. O framework e a
-  estratégia de atualização em tempo real serão definidos ao preparar a base.
+- O servidor usa FastAPI com Uvicorn e WebSockets para as atualizações em
+  tempo real.
+- O POC existente continua como referência de reprodução; a integração será
+  separada das regras do jogo.
 
 ## Entregas intermediárias
 
-### 0. Fechar regras e decisões de produto
+### 0. Fechar regras e decisões de produto — concluída
 
 - As regras de produto foram respondidas e consolidadas na seção
   **Decisões confirmadas**.
@@ -35,18 +37,22 @@ organizador, somente o líder diferente em cada rodada.
 **Pronto quando:** as decisões abaixo estiverem representadas no modelo de
 estado e nas telas; escolhas técnicas não precisam bloquear o início.
 
-### 1. Preparar a base do projeto
+### 1. Preparar a base do projeto — concluída
 
 - Preservar o POC funcional como referência.
 - Separar a integração Spotify do estado e das regras do jogo.
 - Definir configuração, logs, tratamento de erros e testes automatizados.
 - Registrar como iniciar o servidor no Windows e conectar celulares na rede.
 - Manter os dados da partida em memória, sem recuperação após reiniciar.
+- Usar um ambiente virtual local e dependências declaradas no `pyproject.toml`.
+- Executar com FastAPI/Uvicorn; usar WebSockets para sincronizar as telas.
+- Expor uma verificação de saúde e configurar a quantidade padrão de músicas
+  para cinco por jogador.
 
 **Pronto quando:** o servidor iniciar de forma reproduzível e os testes básicos
 rodarem em uma instalação limpa.
 
-### 2. Criar sala e conectar jogadores
+### 2. Criar sala e conectar jogadores — em andamento
 
 - Criar uma partida no notebook e gerar um código ou QR code de entrada.
 - Permitir que cada celular entre pelo navegador e informe seu nome.
@@ -58,6 +64,11 @@ rodarem em uma instalação limpa.
 - Após o início, todos os participantes, inclusive quem iniciou a partida,
   jogam pelo celular; não existe papel permanente de organizador.
 - Tratar nomes duplicados, saída e reconexão de um celular.
+- Primeira versão pronta: uma sala local, lista de jogadores atualizada em
+  tempo real e configuração de músicas por jogador. Código/QR da sala,
+  envio de músicas e início da partida ainda faltam.
+- A configuração está restrita ao navegador local do notebook; os endereços
+  apresentados para os celulares são de redes privadas.
 
 **Pronto quando:** vários celulares entrarem na mesma sala e todos virem a
 mesma lista de participantes.

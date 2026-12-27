@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Qual é a música? — configuração</title>
+  <style>
+    body { font: 16px system-ui, sans-serif; max-width: 48rem; margin: 2rem auto; padding: 0 1rem; }
+    h1 { font-size: 1.6rem; }
+    label { display: block; margin-top: 1.25rem; font-weight: 600; }
+    input, button { box-sizing: border-box; font: inherit; padding: .65rem; }
+    button { cursor: pointer; }
+    #settings { display: flex; gap: .5rem; }
+    #songsPerPlayer { width: 7rem; }
+    #players { padding-left: 1.25rem; }
+    #message { min-height: 1.5rem; color: #a12622; }
+    .hint { color: #555; }
+  </style>
+</head>
+<body>
+  <h1>Qual é a música?</h1>
+  <p>Configuração da sala. Cada jogador entra pelo próprio celular.</p>
+  <label for="songsPerPlayer">Músicas por jogador</label>
+  <div id="settings">
+    <input id="songsPerPlayer" type="number" min="1" value="5">
+    <button id="saveSettings">Salvar quantidade</button>
+  </div>
+  <p id="message" role="status"></p>
+  <h2>Jogadores (<span id="playerCount">0</span>)</h2>
+  <ul id="players"></ul>
+  <h2>Endereço para entrar pelo celular</h2>
+  <ul id="phoneUrls"></ul>
+  <p class="hint">A lista atualiza automaticamente. O envio de músicas será habilitado na próxima entrega.</p>
+<script>
+const $ = id => document.getElementById(id);
+let socket;
+
+function render(state) {
+  $("songsPerPlayer").value = state.songs_per_player;
+  $("playerCount").textContent = state.players.length;
+  $("players").replaceChildren();
+  for (const player of state.players) {
+    const item = document.createElement("li");
+    item.textContent = `${player.name} — ${player.songs_submitted}/${state.songs_per_player} músicas — ${player.connected ? "conectado" : "desconectado"}`;
+    $("players").append(item);
+  }
+  $("phoneUrls").replaceChildren();
+  for (const url of state.phone_urls) {
+    const item = document.createElement("li");
+    item.textContent = url;
+    $("phoneUrls").append(item);
+  }
+}
+
+async function loadState() {
+  const response = await fetch("/api/state");
+  if (!response.ok) throw new Error("Não foi possível carregar o estado da sala.");
+  render(await response.json());
+}
+
+function connect() {
+  const scheme = location.protocol === "https:" ? "wss:" : "ws:";
+  socket = new WebSocket(`${scheme}//${location.host}/ws`);
+  socket.onmessage = event => render(JSON.parse(event.data));
+  socket.onclose = () => setTimeout(connect, 1000);
+}
+
+$("saveSettings").addEventListener("click", async () => {
+  $("message").textContent = "";
+  try {
+    const response = await fetch("/api/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ songs_per_player: Number($("songsPerPlayer").value) })
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.detail || "Não foi possível salvar.");
+    render(result);
+  } catch (error) {
+    $("message").textContent = error.message;
+  }
+});
+
+loadState().catch(error => { $("message").textContent = error.message; });
+connect();
+</script>
+</body>
+</html>

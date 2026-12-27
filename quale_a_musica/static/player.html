@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Qual é a música? — jogador</title>
+  <style>
+    body { font: 16px system-ui, sans-serif; max-width: 38rem; margin: 2rem auto; padding: 0 1rem; }
+    h1 { font-size: 1.6rem; }
+    input, button { box-sizing: border-box; font: inherit; padding: .7rem; width: 100%; }
+    button { margin-top: .75rem; cursor: pointer; }
+    #message { min-height: 1.5rem; color: #a12622; }
+    .hint { color: #555; }
+  </style>
+</head>
+<body>
+  <h1>Entrar no jogo</h1>
+  <form id="joinForm">
+    <label for="name">Seu nome</label>
+    <input id="name" maxlength="32" autocomplete="nickname" required>
+    <button type="submit">Entrar</button>
+  </form>
+  <section id="joined" hidden>
+    <p id="welcome"></p>
+    <p class="hint">A sala atualiza automaticamente quando outros jogadores entram.</p>
+    <h2>Jogadores</h2>
+    <ul id="players"></ul>
+  </section>
+  <p id="message" role="status"></p>
+<script>
+const $ = id => document.getElementById(id);
+let playerId = localStorage.getItem("qualemusica.playerId");
+let socket;
+
+function render(state) {
+  $("players").replaceChildren();
+  for (const player of state.players) {
+    const item = document.createElement("li");
+    item.textContent = `${player.name}${player.connected ? " — conectado" : " — desconectado"}`;
+    $("players").append(item);
+  }
+}
+
+function connect() {
+  if (!playerId) return;
+  const scheme = location.protocol === "https:" ? "wss:" : "ws:";
+  socket = new WebSocket(`${scheme}//${location.host}/ws?player_id=${encodeURIComponent(playerId)}`);
+  socket.onopen = () => {
+    $("joinForm").hidden = true;
+    $("joined").hidden = false;
+    $("message").textContent = "";
+  };
+  socket.onmessage = event => render(JSON.parse(event.data));
+  socket.onclose = event => {
+    if (event.code === 1008) {
+      localStorage.removeItem("qualemusica.playerId");
+      playerId = null;
+      $("joinForm").hidden = false;
+      $("joined").hidden = true;
+      $("message").textContent = "Sua sessão não está mais na sala. Entre novamente.";
+      return;
+    }
+    setTimeout(connect, 1000);
+  };
+}
+
+$("joinForm").addEventListener("submit", async event => {
+  event.preventDefault();
+  $("message").textContent = "";
+  try {
+    const response = await fetch("/api/players", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: $("name").value })
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.detail || "Não foi possível entrar.");
+    playerId = result.id;
+    localStorage.setItem("qualemusica.playerId", playerId);
+    $("welcome").textContent = `Você entrou como ${result.name}.`;
+    connect();
+  } catch (error) {
+    $("message").textContent = error.message;
+  }
+});
+
+if (playerId) connect();
+</script>
+</body>
+</html>

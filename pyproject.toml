@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "quale-a-musica"
+version = "0.1.0"
+description = "Jogo presencial de adivinhacao musical"
+requires-python = ">=3.10"
+dependencies = [
+    "fastapi>=0.115,<1.0",
+    "uvicorn[standard]>=0.34,<1.0",
+]
+
+[project.optional-dependencies]
+test = [
+    "httpx2>=2.0,<3.0",
+]
+
+[tool.setuptools.packages.find]
+include = ["quale_a_musica*"]
+
+[tool.setuptools.package-data]
+quale_a_musica = ["static/*.html"]
