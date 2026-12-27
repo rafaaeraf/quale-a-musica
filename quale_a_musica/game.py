@@ -33,6 +33,7 @@ class GameLobby:
     players: dict[str, Player] = field(default_factory=dict)
     phase: str = "collecting"
     playlist: list[SongSubmission] = field(default_factory=list)
+    round_status: str = "waiting"
 
     def add_player(self, name: str) -> Player:
         if self.phase != "collecting":
@@ -108,16 +109,49 @@ class GameLobby:
         ]
         random.shuffle(self.playlist)
         self.phase = "playing"
+        self.round_status = "waiting"
         return self.playlist[0]
 
+    @property
+    def current_submission(self) -> SongSubmission | None:
+        if self.phase != "playing" or not self.playlist:
+            return None
+        return self.playlist[0]
+
+    def start_round(self, player_id: str) -> SongSubmission:
+        submission = self.current_submission
+        if submission is None:
+            raise ValueError("Não há uma rodada ativa.")
+        if submission.player_id != player_id:
+            raise ValueError("Somente o líder desta rodada pode iniciar a música.")
+        if self.round_status == "finished":
+            raise ValueError("Esta rodada já foi encerrada.")
+        self.round_status = "playing"
+        return submission
+
+    def finish_round(self, player_id: str) -> None:
+        submission = self.current_submission
+        if submission is None:
+            raise ValueError("Não há uma rodada ativa.")
+        if submission.player_id != player_id:
+            raise ValueError("Somente o líder desta rodada pode encerrar a rodada.")
+        if self.round_status not in ("waiting", "playing"):
+            raise ValueError("Esta rodada já foi encerrada.")
+        self.round_status = "finished"
+
     def snapshot(self, connected_player_ids: set[str]) -> dict:
+        current_submission = self.current_submission
         current_leader_id = (
-            self.playlist[0].player_id
-            if self.phase == "playing" and self.playlist
+            current_submission.player_id
+            if current_submission is not None
             else None
         )
         return {
             "phase": self.phase,
+            "round_status": self.round_status,
+            "round_number": 1 if current_submission is not None else None,
+            "total_rounds": len(self.playlist) if self.phase == "playing" else None,
+            "current_song_id": current_submission.id if current_submission is not None else None,
             "songs_per_player": self.songs_per_player,
             "can_start": self.can_start,
             "settings_locked": any(player.songs for player in self.players.values()),

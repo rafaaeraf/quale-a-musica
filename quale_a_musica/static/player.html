@@ -9,6 +9,7 @@
     h1 { font-size: 1.6rem; }
     input, button { box-sizing: border-box; font: inherit; padding: .7rem; width: 100%; }
     button { margin-top: .75rem; cursor: pointer; }
+    #leaderControls { border: 1px solid #bbb; border-radius: .5rem; padding: 1rem; }
     #message { min-height: 1.5rem; color: #a12622; }
     .hint { color: #555; }
   </style>
@@ -29,6 +30,16 @@
       <button type="submit">Enviar música</button>
     </form>
     <p id="gameStatus" role="status" hidden></p>
+    <section id="roundPanel" hidden>
+      <h2 id="roundHeading"></h2>
+      <p id="roundMessage" role="status"></p>
+      <section id="leaderControls" hidden>
+        <h3>Sua música</h3>
+        <p id="leaderTrack">Carregando os dados da faixa...</p>
+        <button id="startRound" type="button">Valendo</button>
+        <button id="finishRound" type="button" hidden>Fim da rodada</button>
+      </section>
+    </section>
     <p class="hint">A sala atualiza automaticamente para todos os jogadores.</p>
     <h2>Jogadores</h2>
     <ul id="players"></ul>
@@ -39,6 +50,7 @@ const $ = id => document.getElementById(id);
 let playerId = localStorage.getItem("qualemusica.playerId");
 let socket;
 let reconnectTimer;
+let loadedSongId;
 
 function render(state) {
   $("players").replaceChildren();
@@ -53,12 +65,71 @@ function render(state) {
     `Músicas enviadas: ${currentPlayer.songs_submitted}/${state.songs_per_player}.`;
   $("songForm").hidden = state.phase !== "collecting"
     || currentPlayer.songs_submitted >= state.songs_per_player;
-  $("gameStatus").hidden = state.phase !== "playing";
+  $("gameStatus").hidden = true;
+  $("roundPanel").hidden = state.phase !== "playing";
   if (state.phase === "playing") {
     const leader = state.players.find(player => player.id === state.current_leader_id);
-    $("gameStatus").textContent = leader
-      ? `Partida iniciada. Líder da primeira rodada: ${leader.name}.`
-      : "Partida iniciada.";
+    const isLeader = currentPlayer.id === state.current_leader_id;
+    $("roundHeading").textContent =
+      `Rodada ${state.round_number} de ${state.total_rounds}`;
+    $("leaderControls").hidden = !isLeader;
+    $("roundMessage").textContent = !isLeader
+      ? `Líder desta rodada: ${leader ? leader.name : "desconhecido"}.`
+      : !state.spotify_authorized
+        ? "O Spotify precisa ser conectado pelo painel do notebook."
+        : !state.spotify_device_selected
+          ? "Selecione o dispositivo Spotify no painel do notebook."
+          : `Você é o líder desta rodada. Estado: ${state.round_status}.`;
+    if (isLeader) {
+      $("startRound").textContent =
+        state.round_status === "playing" ? "Recomeçar música" : "Valendo";
+      $("startRound").disabled = state.round_status === "finished"
+        || !state.spotify_authorized
+        || !state.spotify_device_selected;
+      $("finishRound").hidden = state.round_status === "finished";
+      if (!state.spotify_authorized) {
+        loadedSongId = null;
+        $("leaderTrack").textContent = "Conecte primeiro a conta Spotify pelo notebook.";
+      } else if (state.current_song_id !== loadedSongId) {
+        loadedSongId = state.current_song_id;
+        loadLeaderTrack(state.current_song_id);
+      }
+    }
+  }
+}
+
+async function loadLeaderTrack(songId) {
+  $("leaderTrack").textContent = "Carregando os dados da faixa...";
+  try {
+    const response = await fetch(
+      `/api/players/${encodeURIComponent(playerId)}/current-song`
+    );
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.detail || "Não foi possível carregar a faixa.");
+    if (loadedSongId !== songId) return;
+    $("leaderTrack").textContent = `${result.title} — ${result.artist}`;
+  } catch (error) {
+    if (loadedSongId === songId) $("leaderTrack").textContent = error.message;
+  }
+}
+
+async function roundAction(action) {
+  $("message").textContent = "";
+  const startButton = $("startRound");
+  const finishButton = $("finishRound");
+  startButton.disabled = true;
+  finishButton.disabled = true;
+  try {
+    const response = await fetch(
+      `/api/players/${encodeURIComponent(playerId)}/round/${action}`,
+      { method: "POST" }
+    );
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.detail || "Não foi possível controlar a rodada.");
+  } catch (error) {
+    $("message").textContent = error.message;
+    startButton.disabled = false;
+    finishButton.disabled = false;
   }
 }
 
@@ -147,6 +218,9 @@ $("songForm").addEventListener("submit", async event => {
     $("message").textContent = error.message;
   }
 });
+
+$("startRound").addEventListener("click", () => roundAction("start"));
+$("finishRound").addEventListener("click", () => roundAction("finish"));
 
 if (playerId) restoreAndConnect();
 </script>

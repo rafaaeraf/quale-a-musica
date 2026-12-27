@@ -6,12 +6,13 @@ from pathlib import Path
 import qrcode
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field, StrictInt
 from qrcode.image.svg import SvgPathImage
 
 from .game import GameLobby
 from .spotify import InvalidTrackLink
+from .spotify_playback import SpotifyPlayback
 
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -19,6 +20,8 @@ PORT = 8000
 
 app = FastAPI(title="Qual é a música?")
 lobby = GameLobby()
+spotify = SpotifyPlayback()
+selected_device_id = ""
 
 
 class JoinRequest(BaseModel):
@@ -31,6 +34,10 @@ class SettingsRequest(BaseModel):
 
 class SongRequest(BaseModel):
     link: str = Field(min_length=1, max_length=512)
+
+
+class SpotifyDeviceRequest(BaseModel):
+    device_id: str = Field(min_length=1, max_length=256)
 
 
 class ConnectionManager:
@@ -75,6 +82,8 @@ def local_ipv4_addresses() -> list[str]:
 
 def public_snapshot() -> dict:
     snapshot = lobby.snapshot(connections.connected_player_ids())
+    snapshot["spotify_authorized"] = spotify.authorized
+    snapshot["spotify_device_selected"] = bool(selected_device_id)
     snapshot["phone_urls"] = [
         "http://{}:{}/play".format(address, PORT)
         for address in local_ipv4_addresses()
@@ -118,6 +127,11 @@ async def player_page() -> HTMLResponse:
     return load_page("player.html")
 
 
+@app.get("/favicon.ico")
+async def favicon() -> Response:
+    return Response(status_code=204)
+
+
 @app.get("/health")
 async def health() -> dict[str, str]:
     return {"status": "ok"}
@@ -135,6 +149,100 @@ async def player_qr_code() -> Response:
         media_type="image/svg+xml",
         headers={"Cache-Control": "no-store"},
     )
+
+
+def is_loopback_request(request: Request) -> bool:
+    return request.client is not None and request.client.host in ("127.0.0.1", "::1")
+
+
+@app.get("/spotify/connect")
+async def connect_spotify(request: Request) -> RedirectResponse:
+    if not is_loopback_request(request):
+        raise HTTPException(
+            status_code=403,
+            detail="Conecte a conta Spotify pelo navegador do notebook.",
+        )
+    try:
+        authorization_url = spotify.authorization_url()
+    except RuntimeError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    return RedirectResponse(authorization_url)
+
+
+@app.get("/spotify/callback", response_class=HTMLResponse)
+async def spotify_callback(request: Request) -> HTMLResponse:
+    if not is_loopback_request(request):
+        raise HTTPException(
+            status_code=403,
+            detail="Callback OAuth permitido somente no notebook.",
+        )
+    query = request.query_params
+    if query.get("error"):
+        raise HTTPException(status_code=400, detail="A autorização Spotify foi recusada.")
+    try:
+        spotify.complete_authorization(query.get("code", ""), query.get("state", ""))
+    except (RuntimeError, ValueError) as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    await connections.broadcast()
+    return HTMLResponse(
+        "<meta charset='utf-8'><p>Spotify conectado. Volte ao painel do notebook.</p>"
+    )
+
+
+@app.get("/api/spotify/devices")
+async def get_spotify_devices(request: Request) -> dict:
+    if not is_loopback_request(request):
+        raise HTTPException(
+            status_code=403,
+            detail="Consulte os dispositivos Spotify pelo painel do notebook.",
+        )
+    if not spotify.authorized:
+        return {
+            "authorized": False,
+            "devices": [],
+            "selected_device_id": selected_device_id,
+        }
+    try:
+        devices = spotify.devices()
+    except RuntimeError as error:
+        raise HTTPException(status_code=502, detail=str(error)) from error
+    return {
+        "authorized": True,
+        "devices": devices,
+        "selected_device_id": selected_device_id,
+    }
+
+
+@app.put("/api/spotify/device")
+async def select_spotify_device(
+    device: SpotifyDeviceRequest,
+    request: Request,
+) -> dict[str, str]:
+    global selected_device_id
+    if not is_loopback_request(request):
+        raise HTTPException(
+            status_code=403,
+            detail="Selecione o dispositivo Spotify pelo painel do notebook.",
+        )
+    if not spotify.authorized:
+        raise HTTPException(status_code=409, detail="Conecte primeiro a conta Spotify.")
+    try:
+        devices = spotify.devices()
+    except RuntimeError as error:
+        raise HTTPException(status_code=502, detail=str(error)) from error
+    if not any(
+        candidate.get("id") == device.device_id
+        and str(candidate.get("type", "")).casefold() == "computer"
+        and not candidate.get("is_restricted", False)
+        for candidate in devices
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="Selecione um dispositivo de computador Spotify controlável.",
+        )
+    selected_device_id = device.device_id
+    await connections.broadcast()
+    return {"selected_device_id": selected_device_id}
 
 
 @app.post("/api/players", status_code=201)
@@ -189,7 +297,7 @@ async def update_settings(settings: SettingsRequest, request: Request) -> dict:
 
 @app.post("/api/start")
 async def start_game(request: Request) -> dict[str, str]:
-    if request.client is None or request.client.host not in ("127.0.0.1", "::1"):
+    if not is_loopback_request(request):
         raise HTTPException(
             status_code=403,
             detail="A partida só pode ser iniciada pelo navegador do notebook.",
@@ -203,6 +311,73 @@ async def start_game(request: Request) -> dict[str, str]:
         "phase": lobby.phase,
         "first_leader_id": first_submission.player_id,
     }
+
+
+@app.get("/api/players/{player_id}/current-song")
+async def get_current_song(player_id: str) -> dict[str, str]:
+    submission = lobby.current_submission
+    if submission is None or submission.player_id != player_id:
+        raise HTTPException(
+            status_code=403,
+            detail="Somente o líder desta rodada pode consultar a faixa.",
+        )
+    try:
+        return spotify.track_details(submission.track_uri)
+    except RuntimeError as error:
+        raise HTTPException(status_code=502, detail=str(error)) from error
+
+
+@app.post("/api/players/{player_id}/round/start")
+async def start_round(player_id: str) -> dict:
+    submission = lobby.current_submission
+    if submission is None or submission.player_id != player_id:
+        raise HTTPException(
+            status_code=403,
+            detail="Somente o líder desta rodada pode iniciar a música.",
+        )
+    if lobby.round_status == "finished":
+        raise HTTPException(status_code=409, detail="Esta rodada já foi encerrada.")
+    if not spotify.authorized:
+        raise HTTPException(
+            status_code=409,
+            detail="Conecte primeiro a conta Spotify pelo navegador do notebook.",
+        )
+    if not selected_device_id:
+        raise HTTPException(
+            status_code=409,
+            detail="Selecione o dispositivo Spotify do notebook no painel.",
+        )
+    try:
+        spotify.play(submission.track_uri, selected_device_id)
+        lobby.start_round(player_id)
+    except RuntimeError as error:
+        raise HTTPException(status_code=502, detail=str(error)) from error
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    await connections.broadcast()
+    return public_snapshot()
+
+
+@app.post("/api/players/{player_id}/round/finish")
+async def finish_round(player_id: str) -> dict:
+    submission = lobby.current_submission
+    if submission is None or submission.player_id != player_id:
+        raise HTTPException(
+            status_code=403,
+            detail="Somente o líder desta rodada pode encerrar a rodada.",
+        )
+    if lobby.round_status == "finished":
+        raise HTTPException(status_code=409, detail="Esta rodada já foi encerrada.")
+    try:
+        if lobby.round_status == "playing":
+            spotify.pause(selected_device_id)
+        lobby.finish_round(player_id)
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    except RuntimeError as error:
+        raise HTTPException(status_code=502, detail=str(error)) from error
+    await connections.broadcast()
+    return public_snapshot()
 
 
 @app.websocket("/ws")

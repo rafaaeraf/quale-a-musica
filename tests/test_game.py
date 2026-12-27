@@ -135,6 +135,43 @@ class GameLobbyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             lobby.submit_song(first_player.id, "spotify:track:" + TRACK_ID)
 
+    def test_only_current_leader_can_start_or_finish_round(self):
+        lobby = GameLobby(songs_per_player=1)
+        first_player = lobby.add_player("Rafa")
+        second_player = lobby.add_player("Bia")
+        lobby.submit_song(first_player.id, "spotify:track:" + TRACK_ID)
+        lobby.submit_song(second_player.id, "spotify:track:" + TRACK_ID)
+        with patch("quale_a_musica.game.random.shuffle", side_effect=lambda items: None):
+            current_song = lobby.start_game()
+        leader_id = current_song.player_id
+        other_player_id = second_player.id if leader_id == first_player.id else first_player.id
+
+        with self.assertRaises(ValueError):
+            lobby.start_round(other_player_id)
+        lobby.start_round(leader_id)
+        lobby.start_round(leader_id)
+        self.assertEqual(lobby.snapshot(set())["round_status"], "playing")
+
+        with self.assertRaises(ValueError):
+            lobby.finish_round(other_player_id)
+        lobby.finish_round(leader_id)
+        self.assertEqual(lobby.snapshot(set())["round_status"], "finished")
+        with self.assertRaises(ValueError):
+            lobby.start_round(leader_id)
+
+    def test_leader_can_skip_a_round_when_playback_fails(self):
+        lobby = GameLobby(songs_per_player=1)
+        first_player = lobby.add_player("Rafa")
+        second_player = lobby.add_player("Bia")
+        lobby.submit_song(first_player.id, "spotify:track:" + TRACK_ID)
+        lobby.submit_song(second_player.id, "spotify:track:" + TRACK_ID)
+        with patch("quale_a_musica.game.random.shuffle", side_effect=lambda items: None):
+            leader = lobby.start_game().player_id
+
+        lobby.finish_round(leader)
+
+        self.assertEqual(lobby.snapshot(set())["round_status"], "finished")
+
 
 if __name__ == "__main__":
     unittest.main()

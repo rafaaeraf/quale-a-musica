@@ -107,16 +107,19 @@ correspondente a cada rodada for mostrado. A ordem aleatória, associação ao
 remetente e liderança inicial estão implementadas; a progressão de rodadas
 continua pendente.
 
-### 5. Integrar rodada, líder e reprodução
+### 5. Integrar rodada, líder e reprodução — em andamento
 
 - Apresentar uma tela de líder diferente da tela dos demais jogadores.
-- Mostrar cantor e faixa na tela do líder para consulta; esses dados podem
-  aparecer no notebook, embora isso não seja desejado.
-- Permitir ao líder iniciar/reiniciar a reprodução e encerrar a rodada.
+- Mostrar cantor e faixa somente na tela do líder para consulta.
+- Permitir ao líder iniciar/reiniciar a reprodução e encerrar a primeira
+  rodada; o encerramento pausa a reprodução no Spotify.
 - Fazer do líder a única pessoa que registra quem pontuou ao fim da rodada.
   Ele não participa dos palpites nem recebe pontos nessa rodada.
 - Enviar a URI da faixa ao dispositivo Spotify Connect do notebook usando a
-  integração validada no POC.
+  integração validada no POC. OAuth usa Authorization Code com PKCE; o
+  dispositivo controlável de computador é selecionado no painel do notebook.
+- Configurar no app Spotify o Redirect URI
+  `http://127.0.0.1:8000/spotify/callback`; manter também o URI do POC.
 - Tratar faixa indisponível, dispositivo desconectado, autorização expirada e
   perda de Wi-Fi sem avançar silenciosamente o jogo.
 - Se a faixa não tocar, permitir ao líder encerrar a rodada, marcar “ninguém”
@@ -124,6 +127,9 @@ continua pendente.
 
 **Pronto quando:** comandos feitos no celular do líder controlarem o Spotify
 do notebook, e toda falha puder ser tratada pelo líder sem travar a partida.
+A autorização, seleção do dispositivo e controles de reprodução/pausa para a
+primeira rodada estão implementados. Apuração, palpites e progressão para a
+próxima faixa continuam pendentes.
 
 ### 6. Implementar palpites, desistências e fila
 

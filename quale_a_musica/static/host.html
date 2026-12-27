@@ -12,6 +12,7 @@
     button { cursor: pointer; }
     #settings { display: flex; gap: .5rem; }
     #songsPerPlayer { width: 7rem; }
+    #spotifyDevice { min-width: 16rem; }
     #players { padding-left: 1.25rem; }
     #message { min-height: 1.5rem; color: #a12622; }
     .hint { color: #555; }
@@ -20,6 +21,23 @@
 <body>
   <h1>Qual é a música?</h1>
   <p>Configuração da sala. Cada jogador entra pelo próprio celular.</p>
+  <section>
+    <h2>Spotify no notebook</h2>
+    <p id="spotifyStatus" role="status">Verificando conexão...</p>
+    <p>
+      <a href="/spotify/connect">Conectar Spotify neste notebook</a>
+    </p>
+    <label for="spotifyDevice">Dispositivo Spotify para tocar</label>
+    <div id="settings">
+      <select id="spotifyDevice">
+        <option value="">Conecte o Spotify e atualize a lista</option>
+      </select>
+      <button id="refreshSpotifyDevices" type="button">Atualizar dispositivos</button>
+      <button id="saveSpotifyDevice" type="button">Selecionar dispositivo</button>
+    </div>
+    <p class="hint">No Spotify Developer Dashboard, adicione o redirect URI
+      <code>http://127.0.0.1:8000/spotify/callback</code>.</p>
+  </section>
   <label for="songsPerPlayer">Músicas por jogador</label>
   <div id="settings">
     <input id="songsPerPlayer" type="number" min="1" value="5">
@@ -52,7 +70,7 @@ function render(state) {
   if (state.phase === "playing") {
     const leader = state.players.find(player => player.id === state.current_leader_id);
     $("gameStatus").textContent = leader
-      ? `Partida iniciada. Líder da primeira rodada: ${leader.name}.`
+      ? `Rodada ${state.round_number}/${state.total_rounds}. Líder: ${leader.name}. Estado: ${state.round_status}.`
       : "Partida iniciada.";
   }
   $("playerCount").textContent = state.players.length;
@@ -82,12 +100,56 @@ async function loadState() {
   render(await response.json());
 }
 
+async function refreshSpotifyDevices() {
+  $("spotifyStatus").textContent = "Consultando o Spotify...";
+  try {
+    const response = await fetch("/api/spotify/devices");
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.detail || "Não foi possível consultar os dispositivos.");
+    $("spotifyDevice").replaceChildren();
+    for (const device of result.devices) {
+      if (device.type !== "computer" || device.is_restricted || !device.id) continue;
+      const option = new Option(
+        `${device.name}${device.is_active ? " — ativo" : ""}`,
+        device.id
+      );
+      option.selected = device.id === result.selected_device_id;
+      $("spotifyDevice").add(option);
+    }
+    if (!$("spotifyDevice").options.length) {
+      $("spotifyDevice").add(new Option("Nenhum computador controlável encontrado", ""));
+    }
+    $("spotifyStatus").textContent = result.authorized
+      ? "Spotify conectado."
+      : "Spotify ainda não foi conectado neste notebook.";
+  } catch (error) {
+    $("spotifyStatus").textContent = error.message;
+  }
+}
+
 function connect() {
   const scheme = location.protocol === "https:" ? "wss:" : "ws:";
   socket = new WebSocket(`${scheme}//${location.host}/ws`);
   socket.onmessage = event => render(JSON.parse(event.data));
   socket.onclose = () => setTimeout(connect, 1000);
 }
+
+$("refreshSpotifyDevices").addEventListener("click", refreshSpotifyDevices);
+$("saveSpotifyDevice").addEventListener("click", async () => {
+  $("spotifyStatus").textContent = "";
+  try {
+    const response = await fetch("/api/spotify/device", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ device_id: $("spotifyDevice").value })
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.detail || "Não foi possível selecionar o dispositivo.");
+    $("spotifyStatus").textContent = "Dispositivo Spotify selecionado.";
+  } catch (error) {
+    $("spotifyStatus").textContent = error.message;
+  }
+});
 
 $("saveSettings").addEventListener("click", async () => {
   $("message").textContent = "";
@@ -118,6 +180,7 @@ $("startGame").addEventListener("click", async () => {
 });
 
 loadState().catch(error => { $("message").textContent = error.message; });
+refreshSpotifyDevices();
 connect();
 </script>
 </body>

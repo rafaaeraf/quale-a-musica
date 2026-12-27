@@ -18,34 +18,37 @@ no Spotify do notebook. Os arquivos do POC estão identificados com o sufixo
 A primeira versão do servidor já oferece a tela de configuração no notebook,
 QR code para entrar, configuração da quantidade de músicas por jogador,
 entrada de jogadores e envio de links pelo celular, com progresso atualizado
-em tempo real. As opções e o início da partida só podem ser acionados na tela
-local do notebook. O controle das rodadas e a reprodução integrada ao jogo
-ainda serão implementados nas próximas entregas.
+em tempo real. O notebook também conecta a conta Spotify e seleciona o
+dispositivo de computador que tocará a faixa. O líder da primeira rodada vê os
+dados da música no celular e pode iniciar/reiniciar ou encerrar a reprodução.
+Apuração de pontos e avanço para as rodadas seguintes ainda serão implementados.
 
 - [Plano de implementação](IMPLEMENTATION_PLAN.md)
 - [Instruções do POC Spotify](README_POC.md)
 
-## Próximos passos
-
-As decisões de produto já estão registradas no
-[plano de implementação](IMPLEMENTATION_PLAN.md). Vamos desenvolver por
-entregas pequenas; o POC fica como referência funcional da reprodução pelo
-Spotify.
-
 ## Executar localmente
 
-No PowerShell:
+No Spotify Developer Dashboard, adicione este Redirect URI ao mesmo app usado
+pelo POC:
+
+`http://127.0.0.1:8000/spotify/callback`
+
+Mantenha também o Redirect URI do POC (`http://127.0.0.1:8765/callback`).
+O servidor principal usa Authorization Code com PKCE e não precisa de Client
+Secret. No PowerShell, configure o Client ID antes de iniciar:
 
 ```powershell
 Set-Location C:\quale_a_musica
+$env:SPOTIFY_CLIENT_ID = "seu-client-id"
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -e ".[test]"
 .\.venv\Scripts\python.exe -m quale_a_musica.app
 ```
 
-Abra `http://127.0.0.1:8000/` no notebook. O terminal informa o endereço `/play`
-para os celulares na mesma rede Wi-Fi. Permita o acesso do Python na rede
-privada pelo Windows Firewall, se solicitado.
+Abra `http://127.0.0.1:8000/` no notebook, conecte o Spotify e selecione o
+dispositivo de computador. Depois use o QR code para os celulares na mesma
+rede Wi-Fi. Permita o acesso do Python na rede privada pelo Windows Firewall,
+se solicitado.
 
 Rode os testes com:
 

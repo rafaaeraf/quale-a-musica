@@ -1,0 +1,175 @@
+import base64
+import hashlib
+import json
+import os
+import secrets
+import time
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+
+
+AUTHORIZE_URL = "https://accounts.spotify.com/authorize"
+TOKEN_URL = "https://accounts.spotify.com/api/token"
+API_URL = "https://api.spotify.com/v1"
+REDIRECT_URI = "http://127.0.0.1:8000/spotify/callback"
+SCOPES = "user-read-playback-state user-modify-playback-state"
+
+
+class SpotifyPlayback:
+    def __init__(self, client_id: str | None = None) -> None:
+        self.client_id = (client_id or os.environ.get("SPOTIFY_CLIENT_ID", "")).strip()
+        self.pending_auth: dict[str, str] = {}
+        self.tokens: dict[str, str | float] = {}
+
+    @property
+    def authorized(self) -> bool:
+        return bool(self.tokens.get("access_token"))
+
+    def authorization_url(self) -> str:
+        if not self.client_id:
+            raise RuntimeError("Configure a variável SPOTIFY_CLIENT_ID no notebook.")
+        verifier = secrets.token_urlsafe(64)
+        state = secrets.token_urlsafe(24)
+        challenge = base64.urlsafe_b64encode(
+            hashlib.sha256(verifier.encode("ascii")).digest()
+        ).decode("ascii").rstrip("=")
+        self.pending_auth = {"verifier": verifier, "state": state}
+        query = urlencode({
+            "client_id": self.client_id,
+            "response_type": "code",
+            "redirect_uri": REDIRECT_URI,
+            "scope": SCOPES,
+            "state": state,
+            "code_challenge_method": "S256",
+            "code_challenge": challenge,
+        })
+        return AUTHORIZE_URL + "?" + query
+
+    def complete_authorization(self, code: str, state: str) -> None:
+        expected_state = self.pending_auth.get("state")
+        verifier = self.pending_auth.get("verifier")
+        if not expected_state or not verifier or not secrets.compare_digest(state, expected_state):
+            self.pending_auth.clear()
+            raise ValueError("Estado OAuth inválido ou expirado. Tente conectar novamente.")
+
+        result = self._token_request({
+            "client_id": self.client_id,
+            "grant_type": "authorization_code",
+            "code": code,
+            "redirect_uri": REDIRECT_URI,
+            "code_verifier": verifier,
+        })
+        self.tokens = {
+            "access_token": result["access_token"],
+            "refresh_token": result.get("refresh_token", ""),
+            "expires_at": time.time() + result.get("expires_in", 3600),
+        }
+        self.pending_auth.clear()
+
+    def devices(self) -> list[dict]:
+        if not self.authorized:
+            return []
+        result = self._api_request("GET", "/me/player/devices")
+        return [
+            device
+            for device in result.get("devices", [])
+            if device.get("id")
+        ]
+
+    def play(self, track_uri: str, device_id: str) -> None:
+        if not device_id:
+            raise RuntimeError("Selecione o dispositivo Spotify do notebook no painel.")
+        self._api_request(
+            "PUT",
+            "/me/player/play?" + urlencode({"device_id": device_id}),
+            {"uris": [track_uri]},
+        )
+
+    def pause(self, device_id: str) -> None:
+        if not device_id:
+            raise RuntimeError("Selecione o dispositivo Spotify do notebook no painel.")
+        self._api_request(
+            "PUT",
+            "/me/player/pause?" + urlencode({"device_id": device_id}),
+        )
+
+    def track_details(self, track_uri: str) -> dict[str, str]:
+        track_id = track_uri.rsplit(":", 1)[-1]
+        result = self._api_request("GET", "/tracks/" + track_id)
+        artists = ", ".join(artist["name"] for artist in result.get("artists", []))
+        return {"title": result["name"], "artist": artists}
+
+    def _api_request(self, method: str, path: str, body: dict | None = None):
+        data = None if body is None else json.dumps(body).encode("utf-8")
+        request = Request(
+            API_URL + path,
+            data=data,
+            method=method,
+            headers={
+                "Authorization": "Bearer " + self._access_token(),
+                "Content-Type": "application/json",
+            },
+        )
+        try:
+            with urlopen(request, timeout=15) as response:
+                response_body = response.read()
+                return json.loads(response_body) if response_body else None
+        except HTTPError as error:
+            details = error.read().decode("utf-8", errors="replace")
+            if error.code == 401:
+                self.tokens.clear()
+                raise RuntimeError("A autorização do Spotify expirou. Conecte novamente.") from error
+            if error.code == 403:
+                raise RuntimeError(
+                    "O Spotify recusou o comando. Confirme a conta Premium e o dispositivo."
+                ) from error
+            if error.code == 404:
+                raise RuntimeError(
+                    "A faixa ou o dispositivo não está disponível no Spotify."
+                ) from error
+            raise RuntimeError("Spotify respondeu HTTP {}: {}".format(error.code, details)) from error
+        except URLError as error:
+            raise RuntimeError(
+                "Não foi possível acessar a Web API do Spotify: {}".format(error.reason)
+            ) from error
+
+    def _access_token(self) -> str:
+        access_token = self.tokens.get("access_token")
+        if not isinstance(access_token, str):
+            raise RuntimeError("Conecte primeiro a conta Spotify pelo navegador do notebook.")
+        expires_at = self.tokens.get("expires_at", 0)
+        if isinstance(expires_at, (int, float)) and time.time() < expires_at - 30:
+            return access_token
+
+        refresh_token = self.tokens.get("refresh_token")
+        if not isinstance(refresh_token, str) or not refresh_token:
+            self.tokens.clear()
+            raise RuntimeError("A autorização expirou. Conecte o Spotify novamente.")
+        try:
+            result = self._token_request({
+                "client_id": self.client_id,
+                "grant_type": "refresh_token",
+                "refresh_token": refresh_token,
+            })
+        except RuntimeError:
+            self.tokens.clear()
+            raise
+        self.tokens["access_token"] = result["access_token"]
+        self.tokens["expires_at"] = time.time() + result.get("expires_in", 3600)
+        if result.get("refresh_token"):
+            self.tokens["refresh_token"] = result["refresh_token"]
+        return result["access_token"]
+
+    def _token_request(self, form: dict[str, str]) -> dict:
+        request = Request(
+            TOKEN_URL,
+            data=urlencode(form).encode("ascii"),
+            method="POST",
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+        )
+        try:
+            with urlopen(request, timeout=15) as response:
+                return json.loads(response.read())
+        except (HTTPError, URLError) as error:
+            raise RuntimeError("Não foi possível autorizar a conta Spotify: {}".format(error)) from error
