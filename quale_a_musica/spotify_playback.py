@@ -236,6 +236,51 @@ class SpotifyPlayback:
         artists = ", ".join(artist["name"] for artist in result.get("artists", []))
         return {"title": result["name"], "artist": artists}
 
+    def search_tracks(self, query: str) -> list[dict[str, str]]:
+        normalized_query = query.strip()
+        if len(normalized_query) < 2:
+            raise ValueError("Digite pelo menos dois caracteres para pesquisar.")
+
+        params = urlencode({"q": normalized_query, "type": "track", "limit": 5})
+        result = self._api_request("GET", "/search?" + params)
+        tracks = result.get("tracks") if isinstance(result, dict) else None
+        items = tracks.get("items") if isinstance(tracks, dict) else None
+        if not isinstance(items, list):
+            raise RuntimeError("O Spotify retornou uma resposta de busca inválida.")
+
+        matches = []
+        for item in items[:5]:
+            if not isinstance(item, dict) or item.get("is_playable") is False:
+                continue
+            uri = item.get("uri")
+            title = item.get("name")
+            artists = item.get("artists")
+            if (
+                not isinstance(uri, str)
+                or not uri.startswith("spotify:track:")
+                or not isinstance(title, str)
+                or not isinstance(artists, list)
+            ):
+                continue
+            artist_names = [
+                artist["name"]
+                for artist in artists
+                if isinstance(artist, dict) and isinstance(artist.get("name"), str)
+            ]
+            if not artist_names:
+                continue
+            album = item.get("album")
+            album_name = album.get("name", "") if isinstance(album, dict) else ""
+            matches.append(
+                {
+                    "uri": uri,
+                    "title": title,
+                    "artist": ", ".join(artist_names),
+                    "album": album_name if isinstance(album_name, str) else "",
+                }
+            )
+        return matches
+
     def _api_request(
         self,
         method: str,

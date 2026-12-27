@@ -59,6 +59,63 @@ class SpotifyPlaybackTests(unittest.TestCase):
         self.assertEqual(args[2], {"uris": ["spotify:track:track-id"]})
         self.assertFalse(kwargs["expect_json"])
 
+    def test_search_tracks_encodes_query_and_returns_playable_matches(self):
+        spotify = SpotifyPlayback("client-id")
+        with patch.object(
+            spotify,
+            "_api_request",
+            return_value={
+                "tracks": {
+                    "items": [
+                        {
+                            "uri": "spotify:track:track-id",
+                            "name": "Song title",
+                            "artists": [{"name": "Artist A"}, {"name": "Artist B"}],
+                            "album": {"name": "Album name"},
+                        },
+                        {
+                            "uri": "spotify:track:unavailable",
+                            "name": "Unavailable",
+                            "artists": [{"name": "Artist C"}],
+                            "is_playable": False,
+                        },
+                    ]
+                }
+            },
+        ) as api_request:
+            results = spotify.search_tracks(" Daft Punk & Justice ")
+
+        self.assertEqual(
+            results,
+            [
+                {
+                    "uri": "spotify:track:track-id",
+                    "title": "Song title",
+                    "artist": "Artist A, Artist B",
+                    "album": "Album name",
+                }
+            ],
+        )
+        method, path = api_request.call_args.args
+        self.assertEqual(method, "GET")
+        query = parse_qs(urlparse(path).query)
+        self.assertEqual(
+            query,
+            {
+                "q": ["Daft Punk & Justice"],
+                "type": ["track"],
+                "limit": ["5"],
+            },
+        )
+
+    def test_search_tracks_rejects_malformed_spotify_response(self):
+        spotify = SpotifyPlayback("client-id")
+        with (
+            patch.object(spotify, "_api_request", return_value={"tracks": {}}),
+            self.assertRaisesRegex(RuntimeError, "resposta de busca inválida"),
+        ):
+            spotify.search_tracks("Song title")
+
     def test_play_can_start_at_a_given_position(self):
         spotify = SpotifyPlayback("client-id")
         spotify.tokens = {"access_token": "access", "expires_at": 9999999999}

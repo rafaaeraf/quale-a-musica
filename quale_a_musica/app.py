@@ -8,7 +8,14 @@ from typing import Literal
 
 import qrcode
 import uvicorn
-from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi import (
+    FastAPI,
+    HTTPException,
+    Query,
+    Request,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field, StrictInt
 from qrcode.image.svg import SvgPathImage
@@ -451,6 +458,51 @@ async def submit_song(
         "songs_submitted": player.songs_submitted,
         "songs": serialize_player_songs(player),
     }
+
+
+@app.get("/api/players/{player_id}/songs/search")
+async def search_player_songs(
+    player_id: str,
+    q: str = Query(min_length=2, max_length=100),
+) -> dict[str, list[dict[str, str]]]:
+    if lobby.phase != "collecting":
+        raise HTTPException(status_code=409, detail="O envio de músicas foi encerrado.")
+    if not lobby.setup_confirmed:
+        raise HTTPException(
+            status_code=409,
+            detail="O computador ainda não confirmou as configurações da partida.",
+        )
+    player = lobby.players.get(player_id)
+    if player is None:
+        raise HTTPException(status_code=404, detail="Jogador não encontrado.")
+    if player.songs_submitted >= lobby.songs_per_player:
+        raise HTTPException(
+            status_code=409,
+            detail="Você já enviou todas as músicas desta partida.",
+        )
+    if not spotify.authorized:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Conecte o Spotify pelo painel do computador para buscar "
+                "faixas e verificar os dados antes de enviar."
+            ),
+        )
+    if len(q.strip()) < 2:
+        raise HTTPException(
+            status_code=422,
+            detail="Digite pelo menos dois caracteres para pesquisar.",
+        )
+    try:
+        results = spotify.search_tracks(q)
+    except RuntimeError as error:
+        raise HTTPException(
+            status_code=502,
+            detail="Não foi possível buscar faixas no Spotify: {}".format(error),
+        ) from error
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    return {"results": results}
 
 
 @app.get("/api/players/{player_id}/songs")

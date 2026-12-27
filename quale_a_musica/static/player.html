@@ -13,6 +13,7 @@
     .hint { color: #555; }
     #playbackStatus { font-weight: 700; }
     #leaderTrack { margin: .5rem 0; font-size: 1.25rem; font-weight: 600; }
+    #songSearchResults button { text-align: left; }
     fieldset { margin-top: 1rem; }
     select { box-sizing: border-box; font: inherit; padding: .7rem; width: 100%; }
     .table-wrap { overflow-x: auto; }
@@ -32,8 +33,14 @@
     <p id="welcome"></p>
     <p id="songProgress" class="hint"></p>
     <p id="setupStatus" class="hint" role="status" hidden></p>
+    <section id="songSearchSection" hidden>
+      <label for="songSearch">Pesquise por música ou artista no Spotify</label>
+      <input id="songSearch" type="search" maxlength="100" autocomplete="off">
+      <p id="songSearchStatus" class="hint" role="status"></p>
+      <div id="songSearchResults"></div>
+    </section>
     <form id="songForm" hidden>
-      <label for="songLink">Link de uma faixa do Spotify</label>
+      <label for="songLink">Ou envie o link de uma faixa do Spotify</label>
       <input id="songLink" type="url" maxlength="512" placeholder="https://open.spotify.com/track/..." required>
       <button type="submit">Enviar música</button>
     </form>
@@ -126,6 +133,8 @@ let playerActionPending = false;
 let scoreActionPending = false;
 let songActionPending = false;
 let submittedSongs = [];
+let songSearchTimer;
+let songSearchRequestId = 0;
 
 function populateWinnerSelect(elementId, players, leaderId) {
   const select = $(elementId);
@@ -172,6 +181,20 @@ function renderSubmittedSongs(songs, phase) {
     action.append(removeButton);
     row.append(artist, title, action);
     body.append(row);
+  }
+}
+
+function renderSongSearchResults(results) {
+  const container = $("songSearchResults");
+  container.replaceChildren();
+  for (const track of results) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = `${track.title} — ${track.artist}`
+      + (track.album ? ` (${track.album})` : "");
+    button.disabled = songActionPending;
+    button.addEventListener("click", () => submitSong(track.uri));
+    container.append(button);
   }
 }
 
@@ -306,6 +329,7 @@ function render(state) {
   if (!currentPlayer) {
     stopPlaybackPolling();
     $("submittedSongsSection").hidden = true;
+    $("songSearchSection").hidden = true;
     if (playerId) {
       localStorage.removeItem("qualemusica.playerId");
       playerId = null;
@@ -326,12 +350,18 @@ function render(state) {
     "Aguardando o computador confirmar as configurações da partida.";
   $("songForm").hidden = state.phase !== "collecting"
     || currentPlayer.songs_submitted >= state.songs_per_player;
+  $("songSearchSection").hidden = state.phase !== "collecting"
+    || currentPlayer.songs_submitted >= state.songs_per_player;
   const canSubmitSong = state.phase === "collecting"
     && state.setup_confirmed
     && currentPlayer.songs_submitted < state.songs_per_player
     && !songActionPending;
+  $("songSearch").disabled = !canSubmitSong;
   $("songLink").disabled = !canSubmitSong;
   $("songForm").querySelector("button").disabled = !canSubmitSong;
+  for (const button of $("songSearchResults").querySelectorAll("button")) {
+    button.disabled = !canSubmitSong;
+  }
   $("gameStatus").hidden = true;
   $("roundPanel").hidden = state.phase !== "playing";
   $("scoringSection").hidden =
@@ -602,6 +632,99 @@ async function restoreAndConnect() {
   }
 }
 
+function canSubmitSongNow() {
+  const currentPlayer = latestState?.players.find(player => player.id === playerId);
+  return Boolean(
+    latestState
+    && latestState.phase === "collecting"
+    && latestState.setup_confirmed
+    && currentPlayer
+    && currentPlayer.songs_submitted < latestState.songs_per_player
+    && !songActionPending
+  );
+}
+
+async function submitSong(link, focusManualField = false) {
+  if (!canSubmitSongNow()) return;
+  $("message").textContent = "";
+  songActionPending = true;
+  if (latestState) render(latestState);
+  $("songSearchStatus").textContent = "";
+  try {
+    const response = await fetch(
+      `/api/players/${encodeURIComponent(playerId)}/songs`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ link })
+      }
+    );
+    const result = await readApiResponse(response, "Não foi possível enviar.");
+    submittedSongs = result.songs;
+    $("songLink").value = "";
+    $("songSearch").value = "";
+    clearTimeout(songSearchTimer);
+    songSearchRequestId += 1;
+    renderSongSearchResults([]);
+    $("songSearchStatus").textContent = "";
+  } catch (error) {
+    $("message").textContent = error.message;
+  } finally {
+    songActionPending = false;
+    if (latestState) render(latestState);
+    renderSubmittedSongs(
+      submittedSongs,
+      latestState ? latestState.phase : "not_loaded"
+    );
+    if (focusManualField && canSubmitSongNow()) $("songLink").focus();
+  }
+}
+
+async function searchSpotifyTracks(query, requestId) {
+  try {
+    const response = await fetch(
+      `/api/players/${encodeURIComponent(playerId)}/songs/search?q=${encodeURIComponent(query)}`
+    );
+    const result = await readApiResponse(
+      response,
+      "Não foi possível pesquisar no Spotify."
+    );
+    if (requestId !== songSearchRequestId) return;
+    if (!Array.isArray(result.results)) {
+      throw new Error("O servidor retornou resultados de busca inválidos.");
+    }
+    renderSongSearchResults(result.results);
+    $("songSearchStatus").textContent = result.results.length
+      ? "Selecione uma faixa para enviá-la."
+      : "Nenhuma faixa encontrada.";
+  } catch (error) {
+    if (requestId === songSearchRequestId) {
+      $("songSearchStatus").textContent = error.message;
+    }
+  }
+}
+
+$("songSearch").addEventListener("input", () => {
+  clearTimeout(songSearchTimer);
+  songSearchRequestId += 1;
+  renderSongSearchResults([]);
+  const query = $("songSearch").value.trim();
+  if (!query) {
+    $("songSearchStatus").textContent = "";
+    return;
+  }
+  if (query.length < 2) {
+    $("songSearchStatus").textContent = "Digite pelo menos dois caracteres.";
+    return;
+  }
+  $("songSearchStatus").textContent = "Buscando no Spotify...";
+  const requestId = songSearchRequestId;
+  songSearchTimer = setTimeout(
+    () => searchSpotifyTracks(query, requestId),
+    350
+  );
+});
+
 $("joinForm").addEventListener("submit", async event => {
   event.preventDefault();
   $("message").textContent = "";
@@ -624,55 +747,13 @@ $("joinForm").addEventListener("submit", async event => {
 
 $("songForm").addEventListener("submit", async event => {
   event.preventDefault();
-  if (songActionPending || !latestState || !latestState.setup_confirmed) return;
-  $("message").textContent = "";
-  songActionPending = true;
-  $("songForm").querySelector("button").disabled = true;
-  $("songLink").disabled = true;
-  renderSubmittedSongs(
-    submittedSongs,
-    latestState ? latestState.phase : "not_loaded"
-  );
-  try {
-    const response = await fetch(
-      `/api/players/${encodeURIComponent(playerId)}/songs`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ link: $("songLink").value })
-      }
-    );
-    const result = await readApiResponse(response, "Não foi possível enviar.");
-    submittedSongs = result.songs;
-    $("songLink").value = "";
-    $("songLink").focus();
-  } catch (error) {
-    $("message").textContent = error.message;
-  } finally {
-    songActionPending = false;
-    const canSubmitSong = Boolean(
-      latestState
-      && latestState.phase === "collecting"
-      && latestState.setup_confirmed
-      && latestState.players.some(
-        player => player.id === playerId
-          && player.songs_submitted < latestState.songs_per_player
-      )
-    );
-    $("songForm").querySelector("button").disabled = !canSubmitSong;
-    $("songLink").disabled = !canSubmitSong;
-    renderSubmittedSongs(
-      submittedSongs,
-      latestState ? latestState.phase : "not_loaded"
-    );
-  }
+  await submitSong($("songLink").value, true);
 });
 
 async function removeSubmittedSong(songId) {
   if (songActionPending) return;
   songActionPending = true;
-  $("songForm").querySelector("button").disabled = true;
-  $("songLink").disabled = true;
+  if (latestState) render(latestState);
   $("message").textContent = "";
   renderSubmittedSongs(
     submittedSongs,
@@ -692,17 +773,7 @@ async function removeSubmittedSong(songId) {
     $("message").textContent = error.message;
   } finally {
     songActionPending = false;
-    const canSubmitSong = Boolean(
-      latestState
-      && latestState.phase === "collecting"
-      && latestState.setup_confirmed
-      && latestState.players.some(
-        player => player.id === playerId
-          && player.songs_submitted < latestState.songs_per_player
-      )
-    );
-    $("songForm").querySelector("button").disabled = !canSubmitSong;
-    $("songLink").disabled = !canSubmitSong;
+    if (latestState) render(latestState);
     renderSubmittedSongs(
       submittedSongs,
       latestState ? latestState.phase : "not_loaded"

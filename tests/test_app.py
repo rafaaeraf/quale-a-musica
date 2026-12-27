@@ -384,6 +384,56 @@ class GameApiTests(unittest.TestCase):
             [1, 1],
         )
 
+    def test_player_can_search_spotify_tracks_without_submitting_them(self):
+        player = self.client.post("/api/players", json={"name": "Rafa"}).json()
+        self.assertEqual(self._confirm_setup().status_code, 200)
+        matches = [
+            {
+                "uri": "spotify:track:track-id",
+                "title": "Song title",
+                "artist": "Artist A",
+                "album": "Album name",
+            }
+        ]
+
+        with patch.object(
+            app_module.spotify,
+            "search_tracks",
+            return_value=matches,
+        ) as search_tracks:
+            response = self.client.get(
+                "/api/players/{}/songs/search".format(player["id"]),
+                params={"q": "Song title"},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"results": matches})
+        search_tracks.assert_called_once_with("Song title")
+        self.assertEqual(app_module.lobby.players[player["id"]].songs_submitted, 0)
+
+    def test_player_song_search_is_blocked_until_host_confirms_setup(self):
+        player = self.client.post("/api/players", json={"name": "Rafa"}).json()
+
+        response = self.client.get(
+            "/api/players/{}/songs/search".format(player["id"]),
+            params={"q": "Song title"},
+        )
+
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("não confirmou", response.json()["detail"])
+
+    def test_player_song_search_requires_spotify_connection(self):
+        app_module.lobby.confirm_setup()
+        player = self.client.post("/api/players", json={"name": "Rafa"}).json()
+
+        response = self.client.get(
+            "/api/players/{}/songs/search".format(player["id"]),
+            params={"q": "Song title"},
+        )
+
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("Conecte o Spotify", response.json()["detail"])
+
     def test_song_submission_requires_spotify_metadata_and_rolls_back_on_failure(self):
         self.assertEqual(self._confirm_setup().status_code, 200)
         player = self.client.post("/api/players", json={"name": "Rafa"}).json()
