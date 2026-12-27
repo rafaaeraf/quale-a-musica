@@ -26,17 +26,35 @@
     <button id="saveSettings">Salvar quantidade</button>
   </div>
   <p id="message" role="status"></p>
+  <p id="settingsHint" class="hint"></p>
+  <button id="startGame" disabled>Iniciar partida</button>
+  <p id="gameStatus" role="status" hidden></p>
   <h2>Jogadores (<span id="playerCount">0</span>)</h2>
   <ul id="players"></ul>
   <h2>Endereço para entrar pelo celular</h2>
+  <img id="phoneQr" alt="QR code para entrar no jogo pelo celular" hidden>
   <ul id="phoneUrls"></ul>
-  <p class="hint">A lista atualiza automaticamente. O envio de músicas será habilitado na próxima entrega.</p>
+  <p class="hint">A lista e o QR code atualizam automaticamente.</p>
 <script>
 const $ = id => document.getElementById(id);
 let socket;
+let renderedQrUrl;
 
 function render(state) {
   $("songsPerPlayer").value = state.songs_per_player;
+  $("saveSettings").disabled = state.settings_locked || state.phase !== "collecting";
+  $("settingsHint").textContent = state.settings_locked
+    ? "A quantidade foi bloqueada após o primeiro envio de música."
+    : "";
+  $("startGame").disabled = !state.can_start;
+  $("startGame").hidden = state.phase !== "collecting";
+  $("gameStatus").hidden = state.phase !== "playing";
+  if (state.phase === "playing") {
+    const leader = state.players.find(player => player.id === state.current_leader_id);
+    $("gameStatus").textContent = leader
+      ? `Partida iniciada. Líder da primeira rodada: ${leader.name}.`
+      : "Partida iniciada.";
+  }
   $("playerCount").textContent = state.players.length;
   $("players").replaceChildren();
   for (const player of state.players) {
@@ -45,6 +63,12 @@ function render(state) {
     $("players").append(item);
   }
   $("phoneUrls").replaceChildren();
+  const phoneQr = $("phoneQr");
+  phoneQr.hidden = state.phone_urls.length === 0;
+  if (state.phone_urls.length > 0 && renderedQrUrl !== state.phone_urls[0]) {
+    renderedQrUrl = state.phone_urls[0];
+    phoneQr.src = "/api/qr.svg";
+  }
   for (const url of state.phone_urls) {
     const item = document.createElement("li");
     item.textContent = url;
@@ -76,6 +100,18 @@ $("saveSettings").addEventListener("click", async () => {
     const result = await response.json();
     if (!response.ok) throw new Error(result.detail || "Não foi possível salvar.");
     render(result);
+  } catch (error) {
+    $("message").textContent = error.message;
+  }
+});
+
+$("startGame").addEventListener("click", async () => {
+  $("message").textContent = "";
+  try {
+    const response = await fetch("/api/start", { method: "POST" });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.detail || "Não foi possível iniciar.");
+    $("gameStatus").textContent = "Partida iniciada.";
   } catch (error) {
     $("message").textContent = error.message;
   }

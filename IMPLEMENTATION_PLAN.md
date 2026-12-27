@@ -52,9 +52,9 @@ estado e nas telas; escolhas técnicas não precisam bloquear o início.
 **Pronto quando:** o servidor iniciar de forma reproduzível e os testes básicos
 rodarem em uma instalação limpa.
 
-### 2. Criar sala e conectar jogadores — em andamento
+### 2. Criar sala e conectar jogadores — concluída
 
-- Criar uma partida no notebook e gerar um código ou QR code de entrada.
+- Criar uma partida no notebook e gerar QR code de entrada.
 - Permitir que cada celular entre pelo navegador e informe seu nome.
 - No notebook, permitir configurar quantas músicas cada jogador deve enviar.
 - Mostrar no notebook os jogadores conectados e quantas músicas cada um já
@@ -63,42 +63,49 @@ rodarem em uma instalação limpa.
   quantidade configurada.
 - Após o início, todos os participantes, inclusive quem iniciou a partida,
   jogam pelo celular; não existe papel permanente de organizador.
-- Tratar nomes duplicados, saída e reconexão de um celular.
-- Primeira versão pronta: uma sala local, lista de jogadores atualizada em
-  tempo real e configuração de músicas por jogador. Código/QR da sala,
-  envio de músicas e início da partida ainda faltam.
-- A configuração está restrita ao navegador local do notebook; os endereços
-  apresentados para os celulares são de redes privadas.
+- Rejeitar nomes duplicados e recuperar sessões válidas após reconexão. Se o
+  servidor reiniciar, descartar a sessão antiga e permitir que o jogador entre
+  novamente.
+- Restringir configuração e início ao navegador local do notebook; apresentar
+  o endereço privado da rede e um QR code que abre `/play`.
 
 **Pronto quando:** vários celulares entrarem na mesma sala e todos virem a
-mesma lista de participantes.
+mesma lista de participantes. Validado com dois jogadores no navegador.
 
-### 3. Receber e validar as músicas
+### 3. Receber e validar as músicas — concluída
 
 - Permitir o envio da quantidade configurada de links por jogador (padrão:
   cinco).
-- Validar que o link corresponde a uma faixa Spotify compatível com o POC.
+- Validar o formato do link ou URI de faixa Spotify compatível com o POC.
 - Associar cada faixa ao jogador que a enviou.
 - Mostrar progresso de envio sem revelar as respostas aos jogadores.
-- Não permitir envio tardio, edição ou remoção depois do envio; cada envio
-  aceito permanece na partida.
+- Não permitir envio acima do limite configurado; cada envio aceito permanece
+  na partida. Links duplicados representam envios separados.
+- Bloquear a alteração da quantidade depois do primeiro envio e habilitar o
+  início apenas quando houver pelo menos dois jogadores e todos completarem.
+- O servidor valida o formato e o identificador do link, mas ainda não consulta
+  a API do Spotify para confirmar existência ou disponibilidade da faixa.
 
-**Pronto quando:** a pessoa que está operando o notebook puder iniciar a
-partida, e o servidor tiver as faixas e seus autores sem duplicar envios
-acidentalmente.
+**Pronto quando:** o servidor guardar as faixas e seus autores sem revelar os
+links no estado público, e o notebook puder iniciar após todos completarem.
+Validado por testes e pelo fluxo de navegador.
 
-### 4. Montar a ordem e escolher o líder
+### 4. Montar a ordem e escolher o líder — em andamento
 
 - Embaralhar as faixas no servidor uma única vez por partida.
 - Manter a associação faixa–autor durante toda a partida.
-- Definir como líder da rodada o autor da faixa escolhida.
+- Definir como líder da rodada o autor da faixa escolhida. A primeira faixa e
+  seu líder já são definidos ao iniciar a partida.
 - Excluir o líder da disputa de palpites daquela rodada.
-- Informar a próxima rodada a todos os celulares.
+- Informar a liderança inicial a todos os celulares e no notebook.
+- Avançar pelas faixas restantes e escolher o líder de cada rodada seguinte.
 - Permitir faixas duplicadas; cada envio é uma rodada independente e seu
   remetente será o líder daquela rodada.
 
 **Pronto quando:** cada envio aparecer uma vez na ordem sorteada e o líder
-correspondente a esse envio for mostrado.
+correspondente a cada rodada for mostrado. A ordem aleatória, associação ao
+remetente e liderança inicial estão implementadas; a progressão de rodadas
+continua pendente.
 
 ### 5. Integrar rodada, líder e reprodução
 

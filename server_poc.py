@@ -11,6 +11,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlencode, urlparse
 from urllib.request import Request, urlopen
 
+from quale_a_musica.spotify import extract_track_uri
+
 
 HOST = "0.0.0.0"
 PORT = 8765
@@ -23,31 +25,6 @@ CLIENT_ID = os.environ.get("SPOTIFY_CLIENT_ID", "").strip()
 ACCESS_CODE = str(secrets.randbelow(900000) + 100000)
 pending_auth = {}
 tokens = {}
-
-
-def extract_track_uri(value):
-    if not isinstance(value, str):
-        raise ValueError("Envie um link de faixa do Spotify.")
-    value = value.strip()
-    if value.startswith("spotify:track:"):
-        track_id = value[len("spotify:track:"):]
-    else:
-        parsed = urlparse(value)
-        if parsed.scheme not in ("https", "http") or parsed.hostname not in (
-            "open.spotify.com",
-            "www.open.spotify.com",
-        ):
-            raise ValueError("Use um link de faixa open.spotify.com ou um URI spotify:track.")
-        parts = [part for part in parsed.path.split("/") if part]
-        try:
-            track_index = parts.index("track")
-            track_id = parts[track_index + 1]
-        except (ValueError, IndexError):
-            raise ValueError("O link precisa apontar para uma faixa do Spotify.")
-
-    if not re.fullmatch(r"[A-Za-z0-9]{22}", track_id):
-        raise ValueError("O identificador da faixa no link não parece válido.")
-    return "spotify:track:" + track_id
 
 
 def spotify_request(method, path, body=None, token=None):

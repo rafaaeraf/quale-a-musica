@@ -1,13 +1,17 @@
+from io import BytesIO
 import ipaddress
 import socket
 from pathlib import Path
 
+import qrcode
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse
-from pydantic import BaseModel, Field
+from fastapi.responses import HTMLResponse, Response
+from pydantic import BaseModel, Field, StrictInt
+from qrcode.image.svg import SvgPathImage
 
 from .game import GameLobby
+from .spotify import InvalidTrackLink
 
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -22,7 +26,11 @@ class JoinRequest(BaseModel):
 
 
 class SettingsRequest(BaseModel):
-    songs_per_player: int = Field(ge=1)
+    songs_per_player: StrictInt = Field(ge=1)
+
+
+class SongRequest(BaseModel):
+    link: str = Field(min_length=1, max_length=512)
 
 
 class ConnectionManager:
@@ -79,6 +87,27 @@ def load_page(name: str) -> HTMLResponse:
     return HTMLResponse(page_path.read_text(encoding="utf-8"))
 
 
+def player_qr_svg() -> bytes:
+    phone_urls = public_snapshot()["phone_urls"]
+    if not phone_urls:
+        raise HTTPException(
+            status_code=503,
+            detail="Não foi possível detectar um endereço privado da rede.",
+        )
+
+    qr_code = qrcode.QRCode(
+        border=4,
+        box_size=8,
+        error_correction=qrcode.constants.ERROR_CORRECT_M,
+    )
+    qr_code.add_data(phone_urls[0])
+    qr_code.make(fit=True)
+    image = qr_code.make_image(image_factory=SvgPathImage)
+    output = BytesIO()
+    image.save(output)
+    return output.getvalue()
+
+
 @app.get("/", response_class=HTMLResponse)
 async def host_page() -> HTMLResponse:
     return load_page("host.html")
@@ -99,6 +128,15 @@ async def get_state() -> dict:
     return public_snapshot()
 
 
+@app.get("/api/qr.svg")
+async def player_qr_code() -> Response:
+    return Response(
+        content=player_qr_svg(),
+        media_type="image/svg+xml",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
 @app.post("/api/players", status_code=201)
 async def add_player(request: JoinRequest) -> dict[str, str]:
     try:
@@ -107,6 +145,31 @@ async def add_player(request: JoinRequest) -> dict[str, str]:
         raise HTTPException(status_code=409, detail=str(error)) from error
     await connections.broadcast()
     return {"id": player.id, "name": player.name}
+
+
+@app.get("/api/players/{player_id}")
+async def get_player(player_id: str) -> dict[str, str | int]:
+    player = lobby.players.get(player_id)
+    if player is None:
+        raise HTTPException(status_code=404, detail="Jogador não encontrado.")
+    return {
+        "id": player.id,
+        "name": player.name,
+        "songs_submitted": player.songs_submitted,
+    }
+
+
+@app.post("/api/players/{player_id}/songs", status_code=201)
+async def submit_song(player_id: str, request: SongRequest) -> dict[str, int]:
+    try:
+        submission = lobby.submit_song(player_id, request.link)
+    except InvalidTrackLink as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    await connections.broadcast()
+    player = lobby.players[submission.player_id]
+    return {"songs_submitted": player.songs_submitted}
 
 
 @app.put("/api/settings")
@@ -122,6 +185,24 @@ async def update_settings(settings: SettingsRequest, request: Request) -> dict:
         raise HTTPException(status_code=422, detail=str(error)) from error
     await connections.broadcast()
     return public_snapshot()
+
+
+@app.post("/api/start")
+async def start_game(request: Request) -> dict[str, str]:
+    if request.client is None or request.client.host not in ("127.0.0.1", "::1"):
+        raise HTTPException(
+            status_code=403,
+            detail="A partida só pode ser iniciada pelo navegador do notebook.",
+        )
+    try:
+        first_submission = lobby.start_game()
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    await connections.broadcast()
+    return {
+        "phase": lobby.phase,
+        "first_leader_id": first_submission.player_id,
+    }
 
 
 @app.websocket("/ws")

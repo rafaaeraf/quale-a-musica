@@ -22,7 +22,14 @@
   </form>
   <section id="joined" hidden>
     <p id="welcome"></p>
-    <p class="hint">A sala atualiza automaticamente quando outros jogadores entram.</p>
+    <p id="songProgress" class="hint"></p>
+    <form id="songForm" hidden>
+      <label for="songLink">Link de uma faixa do Spotify</label>
+      <input id="songLink" type="url" maxlength="512" placeholder="https://open.spotify.com/track/..." required>
+      <button type="submit">Enviar música</button>
+    </form>
+    <p id="gameStatus" role="status" hidden></p>
+    <p class="hint">A sala atualiza automaticamente para todos os jogadores.</p>
     <h2>Jogadores</h2>
     <ul id="players"></ul>
   </section>
@@ -31,6 +38,7 @@
 const $ = id => document.getElementById(id);
 let playerId = localStorage.getItem("qualemusica.playerId");
 let socket;
+let reconnectTimer;
 
 function render(state) {
   $("players").replaceChildren();
@@ -39,10 +47,27 @@ function render(state) {
     item.textContent = `${player.name}${player.connected ? " — conectado" : " — desconectado"}`;
     $("players").append(item);
   }
+  const currentPlayer = state.players.find(player => player.id === playerId);
+  if (!currentPlayer) return;
+  $("songProgress").textContent =
+    `Músicas enviadas: ${currentPlayer.songs_submitted}/${state.songs_per_player}.`;
+  $("songForm").hidden = state.phase !== "collecting"
+    || currentPlayer.songs_submitted >= state.songs_per_player;
+  $("gameStatus").hidden = state.phase !== "playing";
+  if (state.phase === "playing") {
+    const leader = state.players.find(player => player.id === state.current_leader_id);
+    $("gameStatus").textContent = leader
+      ? `Partida iniciada. Líder da primeira rodada: ${leader.name}.`
+      : "Partida iniciada.";
+  }
 }
 
 function connect() {
   if (!playerId) return;
+  if (socket && (
+    socket.readyState === WebSocket.CONNECTING
+    || socket.readyState === WebSocket.OPEN
+  )) return;
   const scheme = location.protocol === "https:" ? "wss:" : "ws:";
   socket = new WebSocket(`${scheme}//${location.host}/ws?player_id=${encodeURIComponent(playerId)}`);
   socket.onopen = () => {
@@ -51,17 +76,35 @@ function connect() {
     $("message").textContent = "";
   };
   socket.onmessage = event => render(JSON.parse(event.data));
-  socket.onclose = event => {
-    if (event.code === 1008) {
+  socket.onclose = () => {
+    if (playerId) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = setTimeout(restoreAndConnect, 1000);
+    }
+  };
+}
+
+async function restoreAndConnect() {
+  if (!playerId) return;
+  try {
+    const response = await fetch(`/api/players/${encodeURIComponent(playerId)}`);
+    if (response.status === 404) {
       localStorage.removeItem("qualemusica.playerId");
       playerId = null;
       $("joinForm").hidden = false;
       $("joined").hidden = true;
-      $("message").textContent = "Sua sessão não está mais na sala. Entre novamente.";
+      $("message").textContent = "Esta sala foi reiniciada. Entre novamente.";
       return;
     }
-    setTimeout(connect, 1000);
-  };
+    if (!response.ok) throw new Error("Não foi possível validar sua sessão.");
+    const player = await response.json();
+    $("welcome").textContent = `Você entrou como ${player.name}.`;
+    connect();
+  } catch (error) {
+    $("message").textContent = error.message;
+    clearTimeout(reconnectTimer);
+    reconnectTimer = setTimeout(restoreAndConnect, 2000);
+  }
 }
 
 $("joinForm").addEventListener("submit", async event => {
@@ -84,7 +127,28 @@ $("joinForm").addEventListener("submit", async event => {
   }
 });
 
-if (playerId) connect();
+$("songForm").addEventListener("submit", async event => {
+  event.preventDefault();
+  $("message").textContent = "";
+  try {
+    const response = await fetch(
+      `/api/players/${encodeURIComponent(playerId)}/songs`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ link: $("songLink").value })
+      }
+    );
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.detail || "Não foi possível enviar.");
+    $("songLink").value = "";
+    $("songLink").focus();
+  } catch (error) {
+    $("message").textContent = error.message;
+  }
+});
+
+if (playerId) restoreAndConnect();
 </script>
 </body>
 </html>

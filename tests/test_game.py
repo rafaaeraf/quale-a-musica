@@ -1,6 +1,11 @@
 import unittest
+from unittest.mock import patch
 
 from quale_a_musica.game import DEFAULT_SONGS_PER_PLAYER, GameLobby
+from quale_a_musica.spotify import InvalidTrackLink
+
+
+TRACK_ID = "4iV5W9uYEdYUVa79Axb7Rh"
 
 
 class GameLobbyTests(unittest.TestCase):
@@ -48,6 +53,87 @@ class GameLobbyTests(unittest.TestCase):
 
         self.assertTrue(snapshot["players"][0]["connected"])
         self.assertFalse(lobby.snapshot(set())["players"][0]["connected"])
+
+    def test_submits_spotify_track_and_keeps_link_out_of_public_snapshot(self):
+        lobby = GameLobby(songs_per_player=1)
+        player = lobby.add_player("Rafa")
+
+        submission = lobby.submit_song(
+            player.id,
+            "https://open.spotify.com/track/{}?si=abc".format(TRACK_ID),
+        )
+
+        self.assertEqual(submission.track_uri, "spotify:track:" + TRACK_ID)
+        self.assertEqual(player.songs_submitted, 1)
+        self.assertNotIn("songs", lobby.snapshot(set())["players"][0])
+
+    def test_accepts_duplicate_tracks_as_independent_submissions(self):
+        lobby = GameLobby(songs_per_player=2)
+        player = lobby.add_player("Rafa")
+        link = "spotify:track:" + TRACK_ID
+
+        first = lobby.submit_song(player.id, link)
+        second = lobby.submit_song(player.id, link)
+
+        self.assertNotEqual(first.id, second.id)
+        self.assertEqual(first.track_uri, second.track_uri)
+        self.assertEqual(player.songs_submitted, 2)
+
+    def test_rejects_invalid_track_link(self):
+        lobby = GameLobby()
+        player = lobby.add_player("Rafa")
+
+        with self.assertRaises(InvalidTrackLink):
+            lobby.submit_song(player.id, "https://example.com/song")
+
+    def test_rejects_submission_over_configured_limit(self):
+        lobby = GameLobby(songs_per_player=1)
+        player = lobby.add_player("Rafa")
+        lobby.submit_song(player.id, "spotify:track:" + TRACK_ID)
+
+        with self.assertRaises(ValueError):
+            lobby.submit_song(player.id, "spotify:track:" + TRACK_ID)
+
+    def test_song_count_locks_after_first_submission(self):
+        lobby = GameLobby()
+        player = lobby.add_player("Rafa")
+        lobby.submit_song(player.id, "spotify:track:" + TRACK_ID)
+
+        with self.assertRaises(ValueError):
+            lobby.set_songs_per_player(3)
+
+    def test_start_requires_two_players_with_complete_submissions(self):
+        lobby = GameLobby(songs_per_player=1)
+        first_player = lobby.add_player("Rafa")
+        lobby.submit_song(first_player.id, "spotify:track:" + TRACK_ID)
+
+        with self.assertRaises(ValueError):
+            lobby.start_game()
+
+        second_player = lobby.add_player("Bia")
+        with self.assertRaises(ValueError):
+            lobby.start_game()
+
+        lobby.submit_song(second_player.id, "spotify:track:" + TRACK_ID)
+        self.assertTrue(lobby.can_start)
+
+    def test_start_shuffles_all_submissions_and_closes_lobby(self):
+        lobby = GameLobby(songs_per_player=1)
+        first_player = lobby.add_player("Rafa")
+        second_player = lobby.add_player("Bia")
+        first = lobby.submit_song(first_player.id, "spotify:track:" + TRACK_ID)
+        second = lobby.submit_song(second_player.id, "spotify:track:" + TRACK_ID)
+
+        with patch("quale_a_musica.game.random.shuffle", side_effect=lambda items: None):
+            first_in_playlist = lobby.start_game()
+
+        self.assertEqual(lobby.phase, "playing")
+        self.assertEqual({song.id for song in lobby.playlist}, {first.id, second.id})
+        self.assertEqual(lobby.snapshot(set())["current_leader_id"], first_in_playlist.player_id)
+        with self.assertRaises(ValueError):
+            lobby.add_player("Kai")
+        with self.assertRaises(ValueError):
+            lobby.submit_song(first_player.id, "spotify:track:" + TRACK_ID)
 
 
 if __name__ == "__main__":

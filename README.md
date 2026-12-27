@@ -16,10 +16,11 @@ no Spotify do notebook. Os arquivos do POC estão identificados com o sufixo
 `_poc`.
 
 A primeira versão do servidor já oferece a tela de configuração no notebook,
-configuração da quantidade de músicas por jogador, entrada de jogadores pelo
-celular e atualização da lista em tempo real. As opções só podem ser alteradas
-na tela local do notebook. O envio de faixas e o fluxo das rodadas ainda serão
-implementados nas próximas entregas.
+QR code para entrar, configuração da quantidade de músicas por jogador,
+entrada de jogadores e envio de links pelo celular, com progresso atualizado
+em tempo real. As opções e o início da partida só podem ser acionados na tela
+local do notebook. O controle das rodadas e a reprodução integrada ao jogo
+ainda serão implementados nas próximas entregas.
 
 - [Plano de implementação](IMPLEMENTATION_PLAN.md)
 - [Instruções do POC Spotify](README_POC.md)
