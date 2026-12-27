@@ -14,9 +14,8 @@
     #songsPerPlayer { width: 7rem; }
     .points-input { width: 5rem; }
     .settings-title { display: block; margin: 1.25rem 0 .5rem; font-size: 1rem; font-weight: 600; }
-    .points-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
+    .points-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .75rem; }
     .points-grid label { margin: 0 0 .25rem; font-weight: 400; }
-    .points-field:last-child { grid-column: 1 / -1; }
     #spotifyDevice { min-width: 16rem; }
     #spotifyClientId { width: min(100%, 28rem); }
     #phoneQr { width: min(100%, 16rem); height: auto; }
@@ -31,7 +30,6 @@
     .player-name { white-space: nowrap; }
     @media (max-width: 32rem) {
       .points-grid { grid-template-columns: 1fr; }
-      .points-field:last-child { grid-column: auto; }
     }
   </style>
 </head>

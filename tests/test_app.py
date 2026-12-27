@@ -53,6 +53,10 @@ class GameApiTests(unittest.TestCase):
             ".points-grid label { margin: 0 0 .25rem; font-weight: 400; }",
             host_page.text,
         )
+        self.assertIn(
+            ".points-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));",
+            host_page.text,
+        )
         self.assertIn("&& state.spotify_authorized", host_page.text)
         self.assertIn("&& state.spotify_device_selected", host_page.text)
         self.assertIn('id="playbackStart"', host_page.text)
@@ -98,6 +102,10 @@ class GameApiTests(unittest.TestCase):
         self.assertIn('$("finishRound").disabled = roundActionPending', player_page.text)
         self.assertIn('id="guessButton"', player_page.text)
         self.assertIn('id="withdrawButton"', player_page.text)
+        self.assertIn('id="playerInstructions"', player_page.text)
+        self.assertIn("Aperte “Quero palpitar” quando souber", player_page.text)
+        self.assertIn("“Desistir”;", player_page.text)
+        self.assertIn("o líder continua responsável por encerrá-la.", player_page.text)
         self.assertIn('id="scoringForm"', player_page.text)
         self.assertLess(
             player_page.text.index('id="roundPanel"'),
