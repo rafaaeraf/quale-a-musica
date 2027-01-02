@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Qualé a Música? — configuração</title>
+  <title>Qualé a Música? 🎵 — configuração</title>
   <style>
     body { font: 16px system-ui, sans-serif; max-width: 48rem; margin: 2rem auto; padding: 0 1rem; }
     h1 { font-size: 1.6rem; }
@@ -34,7 +34,7 @@
   </style>
 </head>
 <body>
-  <h1>Qualé a Música?</h1>
+  <h1>Qualé a Música? 🎵</h1>
   <section id="joinSection">
     <h2>Entrar pelo celular</h2>
     <div class="settings-row">
@@ -111,6 +111,7 @@
           <th scope="col">Palpite</th>
           <th scope="col">Pontuação</th>
           <th id="songsHeader" scope="col">Músicas</th>
+          <th scope="col">Ação</th>
         </tr>
       </thead>
       <tbody id="players"></tbody>
@@ -240,7 +241,14 @@ function render(state) {
     const songs = document.createElement("td");
     songs.textContent = `${player.songs_submitted}/${state.songs_per_player}`;
     songs.hidden = state.phase !== "collecting";
-    row.append(name, connection, guess, score, songs);
+    const action = document.createElement("td");
+    const removeButton = document.createElement("button");
+    removeButton.type = "button";
+    removeButton.textContent = "Excluir";
+    removeButton.setAttribute("aria-label", `Excluir ${player.name}`);
+    removeButton.addEventListener("click", () => removePlayer(player));
+    action.append(removeButton);
+    row.append(name, connection, guess, score, songs, action);
     $("players").append(row);
   }
   $("phoneUrls").replaceChildren();
@@ -280,6 +288,31 @@ async function loadState() {
   const response = await fetch("/api/state");
   if (!response.ok) throw new Error("Não foi possível carregar o estado da sala.");
   render(await response.json());
+}
+
+async function removePlayer(player) {
+  const confirmed = window.confirm(
+    `Excluir ${player.name} da partida? Todas as músicas dessa pessoa serão removidas. `
+    + "Se ela for líder da rodada atual, essa rodada será pulada."
+  );
+  if (!confirmed) return;
+  $("message").textContent = "";
+  try {
+    const response = await fetch(
+      `/api/players/${encodeURIComponent(player.id)}`,
+      { method: "DELETE" }
+    );
+    const result = await response.json();
+    if (!response.ok) {
+      throw new Error(result.detail || "Não foi possível excluir o jogador.");
+    }
+    render(result);
+    $("message").textContent = result.removal_warning
+      ? `${player.name} foi excluído. ${result.removal_warning}`
+      : `${player.name} e as músicas enviadas por essa pessoa foram excluídos.`;
+  } catch (error) {
+    $("message").textContent = error.message;
+  }
 }
 
 async function refreshSpotifyDevices() {

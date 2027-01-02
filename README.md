@@ -1,4 +1,4 @@
-# Qualé a Música?
+# Qualé a Música? 🎵
 
 Jogo presencial de adivinhação musical. Todos os jogadores usam seus próprios
 celulares, inclusive quem configura e inicia a partida. Um computador na mesma

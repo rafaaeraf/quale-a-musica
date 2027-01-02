@@ -259,7 +259,7 @@ class GameLobbyTests(unittest.TestCase):
 
         self.assertEqual(lobby.snapshot(set())["round_status"], "finished")
 
-    def test_guess_queue_and_withdrawal_states_are_ordered_and_reversible(self):
+    def test_guess_queue_and_withdrawal_states_keep_guessers_from_withdrawing(self):
         lobby = configured_lobby(songs_per_player=1)
         players = [lobby.add_player(name) for name in ("Rafa", "Bia", "Kai")]
         for player in players:
@@ -270,23 +270,66 @@ class GameLobbyTests(unittest.TestCase):
         lobby.start_round(leader)
 
         lobby.register_guess(guessers[0].id)
+        lobby.register_guess(guessers[0].id)
+        self.assertEqual(lobby.snapshot(set())["guess_queue"], [guessers[0].id])
+
+        with self.assertRaisesRegex(ValueError, "não pode desistir"):
+            lobby.withdraw_from_round(guessers[0].id)
+        self.assertEqual(lobby.snapshot(set())["guess_queue"], [guessers[0].id])
+
+        lobby.withdraw_from_round(guessers[1].id)
+        snapshot = lobby.snapshot(set())
+        self.assertEqual(snapshot["guess_queue"], [guessers[0].id])
+        self.assertEqual(snapshot["withdrawn_player_ids"], [guessers[1].id])
+
         lobby.register_guess(guessers[1].id)
-        lobby.register_guess(guessers[0].id)
-        self.assertEqual(lobby.snapshot(set())["guess_queue"], [
-            guessers[0].id,
-            guessers[1].id,
-        ])
-
-        lobby.withdraw_from_round(guessers[0].id)
         snapshot = lobby.snapshot(set())
-        self.assertEqual(snapshot["guess_queue"], [guessers[1].id])
-        self.assertEqual(snapshot["withdrawn_player_ids"], [guessers[0].id])
-
-        lobby.register_guess(guessers[0].id)
-        snapshot = lobby.snapshot(set())
-        self.assertEqual(snapshot["guess_queue"], [guessers[1].id, guessers[0].id])
+        self.assertEqual(snapshot["guess_queue"], [guessers[0].id, guessers[1].id])
         self.assertEqual(snapshot["withdrawn_player_ids"], [])
+        with self.assertRaisesRegex(ValueError, "não pode desistir"):
+            lobby.withdraw_from_round(guessers[0].id)
         self.assertEqual(snapshot["awaiting_guess_ids"], [])
+
+    def test_removing_player_drops_their_songs_and_skips_them_as_current_leader(self):
+        lobby = configured_lobby(songs_per_player=1)
+        players = [lobby.add_player(name) for name in ("Rafa", "Bia", "Kai")]
+        for player in players:
+            lobby.submit_song(player.id, "spotify:track:" + TRACK_ID)
+        with patch("quale_a_musica.game.random.shuffle", side_effect=lambda items: None):
+            lobby.start_game()
+        removed_player = players[0]
+        next_leader = players[1]
+
+        removed = lobby.remove_player(removed_player.id)
+
+        self.assertIs(removed, removed_player)
+        self.assertNotIn(removed_player.id, lobby.players)
+        self.assertEqual(len(lobby.playlist), 2)
+        self.assertEqual(lobby.current_submission.player_id, next_leader.id)
+        self.assertEqual(lobby.round_status, "waiting")
+        self.assertEqual(lobby.snapshot(set())["current_leader_id"], next_leader.id)
+
+    def test_removing_last_future_song_finishes_the_game(self):
+        lobby = configured_lobby(songs_per_player=1)
+        first = lobby.add_player("Rafa")
+        second = lobby.add_player("Bia")
+        lobby.submit_song(first.id, "spotify:track:" + TRACK_ID)
+        lobby.submit_song(second.id, "spotify:track:" + TRACK_ID)
+        with patch("quale_a_musica.game.random.shuffle", side_effect=lambda items: None):
+            lobby.start_game()
+        lobby.remove_player(first.id)
+        lobby.start_round(second.id)
+        lobby.finish_round(second.id)
+        result = lobby.score_round(second.id, None, None)
+        lobby.advance_after_scoring()
+        self.assertEqual(result.points_by_player, {})
+
+        removed = lobby.remove_player(second.id)
+
+        self.assertEqual(removed.id, second.id)
+        self.assertEqual(lobby.phase, "finished")
+        self.assertEqual(lobby.playlist, [])
+        self.assertIsNone(lobby.current_submission)
 
     def test_guess_actions_require_active_round_and_exclude_leader(self):
         lobby = configured_lobby(songs_per_player=1)

@@ -75,12 +75,95 @@ class GameLobby:
             raise ValueError(
                 "O nome deve ter no máximo {} caracteres.".format(MAX_PLAYER_NAME_LENGTH)
             )
-        if any(player.name.casefold() == normalized_name.casefold()
-               for player in self.players.values()):
+        if self.find_player_by_name(normalized_name) is not None:
             raise ValueError("Já existe um jogador com esse nome.")
 
         player = Player(id=uuid4().hex, name=normalized_name)
         self.players[player.id] = player
+        return player
+
+    def find_player_by_name(self, name: str) -> Player | None:
+        normalized_name = name.strip().casefold()
+        return next(
+            (
+                player
+                for player in self.players.values()
+                if player.name.casefold() == normalized_name
+            ),
+            None,
+        )
+
+    def remove_player(self, player_id: str) -> Player:
+        player = self.players.get(player_id)
+        if player is None:
+            raise ValueError("Jogador não encontrado.")
+
+        old_playlist = self.playlist[:]
+        current_submission = self.current_submission
+        removed_current_submission = (
+            current_submission is not None
+            and current_submission.player_id == player_id
+        )
+        self.players.pop(player_id)
+        self.playlist = [
+            submission
+            for submission in old_playlist
+            if submission.player_id != player_id
+        ]
+        self.guess_queue = [
+            guesser_id for guesser_id in self.guess_queue if guesser_id != player_id
+        ]
+        self.withdrawn_player_ids = [
+            withdrawn_id
+            for withdrawn_id in self.withdrawn_player_ids
+            if withdrawn_id != player_id
+        ]
+        remaining_song_ids = {submission.id for submission in self.playlist}
+        self.round_results = {
+            song_id: result
+            for song_id, result in self.round_results.items()
+            if song_id in remaining_song_ids
+        }
+        for result in self.round_results.values():
+            if result.artist_player_id == player_id:
+                result.artist_player_id = None
+            if result.title_player_id == player_id:
+                result.title_player_id = None
+            result.points_by_player.pop(player_id, None)
+        if (
+            self.last_round_result is not None
+            and self.last_round_result.song_id not in self.round_results
+        ):
+            self.last_round_result = None
+
+        if self.phase == "playing":
+            if removed_current_submission:
+                next_submission = next(
+                    (
+                        submission
+                        for submission in old_playlist[self.round_index + 1 :]
+                        if submission.player_id != player_id
+                    ),
+                    None,
+                )
+                self.guess_queue.clear()
+                self.withdrawn_player_ids.clear()
+                if next_submission is None:
+                    self.round_index = len(self.playlist)
+                    self.phase = "finished"
+                    self.round_status = "finished"
+                    self.finish_reason = "all_songs_played"
+                else:
+                    self.round_index = self.playlist.index(next_submission)
+                    self.round_status = "waiting"
+            elif current_submission is not None:
+                self.round_index = self.playlist.index(current_submission)
+        elif self.phase == "finished":
+            self.round_index = sum(
+                submission.player_id != player_id
+                for submission in old_playlist[: self.round_index]
+            )
+
         return player
 
     def set_songs_per_player(self, amount: int) -> None:
@@ -344,7 +427,7 @@ class GameLobby:
     def withdraw_from_round(self, player_id: str) -> None:
         self._validate_guess_action(player_id)
         if player_id in self.guess_queue:
-            self.guess_queue.remove(player_id)
+            raise ValueError("Você já pediu para palpitar e não pode desistir.")
         if player_id not in self.withdrawn_player_ids:
             self.withdrawn_player_ids.append(player_id)
 

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Qualé a Música? — jogador</title>
+  <title>Qualé a Música? 🎵 — jogador</title>
   <style>
     body { font: 16px system-ui, sans-serif; max-width: 38rem; margin: 2rem auto; padding: 0 1rem; }
     h1 { font-size: 1.6rem; }
@@ -12,7 +12,7 @@
     #message { min-height: 1.5rem; color: #a12622; }
     .hint { color: #555; }
     #playbackStatus { font-weight: 700; }
-    #leaderTrack { margin: .5rem 0; font-size: 1.25rem; font-weight: 600; }
+    #leaderTrack { margin: .5rem 0; font-size: 1.05rem; font-weight: 600; }
     #songSearchResults button { text-align: left; }
     fieldset { margin-top: 1rem; }
     select { box-sizing: border-box; font: inherit; padding: .7rem; width: 100%; }
@@ -23,7 +23,7 @@
   </style>
 </head>
 <body>
-  <h1 id="pageTitle">Qualé a Música?</h1>
+  <h1 id="pageTitle">Qualé a Música? 🎵</h1>
   <form id="joinForm">
     <label for="name">Seu nome</label>
     <input id="name" maxlength="32" autocomplete="nickname" required>
@@ -209,7 +209,16 @@ async function readApiResponse(response, fallbackMessage) {
   }
   if (!response.ok) {
     const detail = result && typeof result === "object" ? result.detail : null;
-    throw new Error(detail || fallbackMessage);
+    const message = typeof detail === "string"
+      ? detail
+      : detail && typeof detail.message === "string"
+        ? detail.message
+        : fallbackMessage;
+    const error = new Error(message);
+    if (detail && typeof detail === "object" && typeof detail.code === "string") {
+      error.code = detail.code;
+    }
+    throw error;
   }
   return result;
 }
@@ -242,8 +251,8 @@ function render(state) {
   const previousSongId = latestState ? latestState.current_song_id : null;
   latestState = state;
   const pageTitle = state.phase === "playing"
-    ? `Qualé a Música? - Rodada ${state.round_number}/${state.total_rounds}`
-    : "Qualé a Música?";
+    ? `Qualé a Música? 🎵 - Rodada ${state.round_number}/${state.total_rounds}`
+    : "Qualé a Música? 🎵";
   $("pageTitle").textContent = pageTitle;
   document.title = `${pageTitle} — jogador`;
   const guessOrder = new Map(
@@ -336,7 +345,8 @@ function render(state) {
       if (socket) socket.close();
       $("joinForm").hidden = false;
       $("joined").hidden = true;
-      $("message").textContent = "A sala foi reiniciada. Entre novamente.";
+      $("message").textContent =
+        "Sua sessão não está mais na partida. Entre novamente ou confirme o nome para recuperar seus dados.";
     }
     return;
   }
@@ -381,6 +391,7 @@ function render(state) {
       || guessQueue.includes(playerId);
     $("withdrawButton").disabled = playerActionPending
       || state.round_status !== "playing"
+      || guessQueue.includes(playerId)
       || withdrawnPlayerIds.has(playerId);
     const setupMessage = !state.spotify_authorized
       ? "O Spotify precisa ser conectado pelo painel do computador."
@@ -607,7 +618,8 @@ async function restoreAndConnect() {
       playerId = null;
       $("joinForm").hidden = false;
       $("joined").hidden = true;
-      $("message").textContent = "Esta sala foi reiniciada. Entre novamente.";
+      $("message").textContent =
+        "Sua sessão não está mais na partida. Entre novamente ou confirme o nome para recuperar seus dados.";
       return;
     }
     const player = await readApiResponse(
@@ -729,17 +741,35 @@ $("joinForm").addEventListener("submit", async event => {
   event.preventDefault();
   $("message").textContent = "";
   try {
-    const response = await fetch("/api/players", {
+    const name = $("name").value;
+    let response = await fetch("/api/players", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: $("name").value })
+      body: JSON.stringify({ name })
     });
-    const result = await readApiResponse(response, "Não foi possível entrar.");
+    let result;
+    try {
+      result = await readApiResponse(response, "Não foi possível entrar.");
+    } catch (error) {
+      if (error.code !== "player_name_exists") throw error;
+      if (!window.confirm(error.message)) {
+        $("message").textContent = "Entrada cancelada. Você pode tentar outro nome.";
+        return;
+      }
+      response = await fetch("/api/players/rejoin", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name })
+      });
+      result = await readApiResponse(
+        response,
+        "Não foi possível recuperar esse jogador."
+      );
+    }
     playerId = result.id;
     localStorage.setItem("qualemusica.playerId", playerId);
     submittedSongs = [];
-    $("welcome").textContent = `Você entrou como ${result.name}.`;
-    connect();
+    await restoreAndConnect();
   } catch (error) {
     $("message").textContent = error.message;
   }

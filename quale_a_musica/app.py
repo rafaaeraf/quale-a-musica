@@ -29,6 +29,7 @@ STATIC_DIR = Path(__file__).parent / "static"
 SPOTIFY_CLIENT_ID_PATH = Path(__file__).resolve().parent.parent / ".spotify_client_id"
 LOG_FILE_NAME = "quale_a_musica.log"
 PORT = 8000
+GAME_TITLE = "Qualé a Música? 🎵"
 logger = logging.getLogger(__name__)
 
 
@@ -75,7 +76,7 @@ def load_saved_spotify_client_id() -> str:
     return saved_client_id or os.environ.get("SPOTIFY_CLIENT_ID", "").strip()
 
 
-app = FastAPI(title="Qualé a Música?")
+app = FastAPI(title=GAME_TITLE)
 lobby = GameLobby()
 spotify = SpotifyPlayback(load_saved_spotify_client_id())
 selected_device_id = ""
@@ -401,12 +402,39 @@ async def select_spotify_device(
 
 @app.post("/api/players", status_code=201)
 async def add_player(request: JoinRequest) -> dict[str, str]:
+    existing_player = lobby.find_player_by_name(request.name)
+    if existing_player is not None:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "player_name_exists",
+                "message": (
+                    "O nome {} já foi usado. Deseja continuar como esse jogador "
+                    "e recuperar seus dados?".format(existing_player.name)
+                ),
+            },
+        )
     try:
         player = lobby.add_player(request.name)
     except ValueError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
     await connections.broadcast()
     return {"id": player.id, "name": player.name}
+
+
+@app.post("/api/players/rejoin")
+async def rejoin_player(request: JoinRequest) -> dict[str, str | int]:
+    player = lobby.find_player_by_name(request.name)
+    if player is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Não encontrei um jogador com esse nome para recuperar.",
+        )
+    return {
+        "id": player.id,
+        "name": player.name,
+        "songs_submitted": player.songs_submitted,
+    }
 
 
 @app.get("/api/players/{player_id}")
@@ -419,6 +447,47 @@ async def get_player(player_id: str) -> dict[str, str | int]:
         "name": player.name,
         "songs_submitted": player.songs_submitted,
     }
+
+
+@app.delete("/api/players/{player_id}")
+async def delete_player(player_id: str, request: Request) -> dict:
+    if not is_loopback_request(request):
+        raise HTTPException(
+            status_code=403,
+            detail="Jogadores só podem ser excluídos pelo computador.",
+        )
+    player = lobby.players.get(player_id)
+    if player is None:
+        raise HTTPException(status_code=404, detail="Jogador não encontrado.")
+
+    should_pause_removed_leader_track = (
+        lobby.phase == "playing"
+        and lobby.round_status == "playing"
+        and lobby.current_submission is not None
+        and lobby.current_submission.player_id == player_id
+        and spotify.authorized
+        and bool(selected_device_id)
+    )
+    warning = ""
+    if should_pause_removed_leader_track:
+        try:
+            if spotify.is_playing(selected_device_id):
+                spotify.pause(selected_device_id)
+        except RuntimeError as error:
+            warning = "O jogador foi excluído, mas a música pode continuar tocando: {}".format(
+                error
+            )
+            logger.warning(warning)
+
+    try:
+        removed_player = lobby.remove_player(player_id)
+    except ValueError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    await connections.broadcast()
+    result = public_snapshot()
+    result["removed_player"] = removed_player.name
+    result["removal_warning"] = warning
+    return result
 
 
 @app.post("/api/players/{player_id}/songs", status_code=201)

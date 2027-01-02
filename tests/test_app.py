@@ -36,7 +36,8 @@ class GameApiTests(unittest.TestCase):
     def test_serves_computer_and_player_pages(self):
         host_page = self.client.get("/")
         self.assertEqual(host_page.status_code, 200)
-        self.assertIn("<h1>Qualé a Música?</h1>", host_page.text)
+        self.assertIn("<h1>Qualé a Música? 🎵</h1>", host_page.text)
+        self.assertNotIn("v0.2.0", host_page.text)
         self.assertIn('id="playersTable"', host_page.text)
         self.assertIn('target="_blank" rel="noopener noreferrer"', host_page.text)
         self.assertIn('href="/spotify/help"', host_page.text)
@@ -83,14 +84,21 @@ class GameApiTests(unittest.TestCase):
         self.assertIn("Client Secret", help_page.text)
         player_page = self.client.get("/play")
         self.assertEqual(player_page.status_code, 200)
-        self.assertIn('<h1 id="pageTitle">Qualé a Música?</h1>', player_page.text)
+        self.assertIn(
+            '<h1 id="pageTitle">Qualé a Música? 🎵</h1>',
+            player_page.text,
+        )
+        self.assertNotIn("v0.2.0", player_page.text)
         self.assertIn('id="playersTable"', player_page.text)
         self.assertIn('id="submittedSongs"', player_page.text)
         self.assertIn('id="setupStatus"', player_page.text)
         self.assertIn("const canSubmitSong =", player_page.text)
         self.assertIn("&& state.setup_confirmed", player_page.text)
         self.assertIn("id=\"leaderInstructions\"", player_page.text)
-        self.assertIn("Qualé a Música? - Rodada ${state.round_number}/${state.total_rounds}", player_page.text)
+        self.assertIn(
+            "Qualé a Música? 🎵 - Rodada ${state.round_number}/${state.total_rounds}",
+            player_page.text,
+        )
         self.assertIn('"Pensando"', player_page.text)
         self.assertIn("function removeSubmittedSong", player_page.text)
         self.assertIn("Quem acertou o artista?", player_page.text)
@@ -127,7 +135,7 @@ class GameApiTests(unittest.TestCase):
         self.assertNotIn('id="scoreboard"', player_page.text)
         self.assertNotIn('id="lastRoundSummary"', player_page.text)
         self.assertIn(
-            "#leaderTrack { margin: .5rem 0; font-size: 1.25rem; font-weight: 600; }",
+            "#leaderTrack { margin: .5rem 0; font-size: 1.05rem; font-weight: 600; }",
             player_page.text,
         )
         self.assertIn(
@@ -240,11 +248,45 @@ class GameApiTests(unittest.TestCase):
 
         self.assertEqual(first.status_code, 201)
         self.assertEqual(duplicate.status_code, 409)
+        self.assertEqual(
+            duplicate.json()["detail"]["code"],
+            "player_name_exists",
+        )
+        self.assertEqual(
+            self.client.post(
+                "/api/players/rejoin",
+                json={"name": " RAFA "},
+            ).json()["id"],
+            first.json()["id"],
+        )
         state = self.client.get("/api/state").json()
         self.assertEqual([player["name"] for player in state["players"]], ["Rafa"])
         self.assertEqual(
             self.client.get("/api/players/{}".format(first.json()["id"])).status_code,
             200,
+        )
+
+    def test_player_can_rejoin_the_same_identity_after_game_starts(self):
+        self._start_one_song_game()
+        player_id = self.player_ids[0]
+        app_module.lobby.players[player_id].score = 7
+
+        duplicate = self.client.post("/api/players", json={"name": "Rafa"})
+        rejoined = self.client.post(
+            "/api/players/rejoin",
+            json={"name": "Rafa"},
+        )
+
+        self.assertEqual(duplicate.status_code, 409)
+        self.assertEqual(rejoined.status_code, 200)
+        self.assertEqual(rejoined.json()["id"], player_id)
+        self.assertEqual(
+            next(
+                player["score"]
+                for player in self.client.get("/api/state").json()["players"]
+                if player["id"] == player_id
+            ),
+            7,
         )
 
     def test_old_player_session_returns_not_found(self):
@@ -305,6 +347,45 @@ class GameApiTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 403)
         self.assertEqual(app_module.lobby.songs_per_player, 5)
+
+    def test_host_can_delete_player_and_skip_their_current_song(self):
+        app_module.lobby.set_songs_per_player(1)
+        app_module.lobby.confirm_setup()
+        players = [
+            app_module.lobby.add_player(name)
+            for name in ("Rafa", "Bia", "Kai")
+        ]
+        for player in players:
+            app_module.lobby.submit_song(
+                player.id,
+                "spotify:track:4iV5W9uYEdYUVa79Axb7Rh",
+            )
+        with patch("quale_a_musica.game.random.shuffle", side_effect=lambda items: None):
+            app_module.lobby.start_game()
+
+        response = self.client.delete("/api/players/{}".format(players[0].id))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["removed_player"], "Rafa")
+        self.assertEqual(response.json()["current_leader_id"], players[1].id)
+        self.assertEqual(
+            [player["id"] for player in response.json()["players"]],
+            [players[1].id, players[2].id],
+        )
+        self.assertEqual(len(app_module.lobby.playlist), 2)
+        self.assertEqual(response.json()["round_status"], "waiting")
+
+    def test_remote_player_cannot_delete_a_player(self):
+        player = self.client.post("/api/players", json={"name": "Rafa"}).json()
+        remote_client = TestClient(
+            app_module.app,
+            client=("192.168.1.50", 12345),
+        )
+
+        response = remote_client.delete("/api/players/{}".format(player["id"]))
+
+        self.assertEqual(response.status_code, 403)
+        self.assertIn(player["id"], app_module.lobby.players)
 
     def test_phone_urls_only_include_private_network_addresses(self):
         addresses = [
@@ -867,9 +948,8 @@ class GameApiTests(unittest.TestCase):
 
         self.assertEqual(guessed.status_code, 200)
         self.assertEqual(guessed.json()["guess_queue"], [other_player_id])
-        self.assertEqual(withdrawn.status_code, 200)
-        self.assertEqual(withdrawn.json()["guess_queue"], [])
-        self.assertEqual(withdrawn.json()["withdrawn_player_ids"], [other_player_id])
+        self.assertEqual(withdrawn.status_code, 409)
+        self.assertIn("não pode desistir", withdrawn.json()["detail"])
         self.assertEqual(guessed_again.status_code, 200)
         self.assertEqual(guessed_again.json()["guess_queue"], [other_player_id])
         self.assertEqual(guessed_again.json()["withdrawn_player_ids"], [])
